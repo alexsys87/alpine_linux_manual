@@ -74,7 +74,8 @@ jobs:
               "ROOTFS_TAR=$PWD/artifacts/rootfs/alpine-zynq-rootfs.tar.gz" \
               "KERNEL_DIR=$PWD/artifacts/kernel" "UBOOT_DIR=$PWD/artifacts/uboot" \
               sh scripts/build-image-antminer-s9.sh
-            gzip -9 "images/$mode/alpine-zynq-s9-$mode.img"
+            # The image dir is root-owned (built with sudo), so compress as root too.
+            sudo gzip -9 "images/$mode/alpine-zynq-s9-$mode.img"
           done
 
       - uses: actions/upload-artifact@v6
