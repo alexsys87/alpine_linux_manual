@@ -42,7 +42,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y squashfs-tools cpio gzip u-boot-tools mtools \
-            dosfstools e2fsprogs fdisk qemu-system-arm
+            dosfstools e2fsprogs fdisk qemu-system-arm device-tree-compiler
 
       - name: Test images in QEMU (throwaway root password)
         timeout-minutes: 30
@@ -58,6 +58,14 @@ jobs:
               artifacts/kernel/devicetree.dtb "test/$mode/initramfs.cpio.gz" \
               "$mode" citest
           done
+
+      - name: Upload QEMU console logs
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: qemu-test-logs
+          path: test/*/*.qemu-boot*.log
+          if-no-files-found: ignore
 
       - name: Build release images (root password locked)
         run: |
