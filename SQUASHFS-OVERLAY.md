@@ -285,7 +285,7 @@ mount --bind /mnt/data/var-lib-myapp /var/lib/myapp
 Образ можно запустить без платы: QEMU эмулирует обобщённую плату Zynq-7000 (машина `xilinx-zynq-a9`: Cortex-A9, Cadence UART/GEM, SDHCI), а образ подключается к ней как SD-карта. Скрипт `scripts/run-image-qemu.sh` берёт `zImage`, `devicetree.dtb` и `uInitrd` из FAT-раздела самого образа, поэтому нужен один файл — `alpine-zynq-s9-<режим>.img` (или `.img.gz` из artifact `alpine-zynq-s9-images`).
 
 ```bash
-sudo apt-get install -y qemu-system-arm mtools
+sudo apt-get install -y qemu-system-arm mtools device-tree-compiler
 sh scripts/run-image-qemu.sh alpine-zynq-s9-tmpfs.img.gz
 ```
 
@@ -298,15 +298,17 @@ sh scripts/run-image-qemu.sh alpine-zynq-s9-tmpfs.img.gz
 | `MEM_MIB=1024` | объём RAM |
 | `NET=1` | добавляет сетевую карту в режиме NAT (`-nic user`) |
 
-Что делает скрипт: достаёт из FAT-раздела (смещение 4 МиБ) `zImage`, `devicetree.dtb` и `uInitrd`, отрезает 64-байтный заголовок U-Boot у `uInitrd` (QEMU нужен «сырой» `cpio.gz`), дополняет копию карты до степени двойки (модель SD-карты в QEMU принимает только такие размеры) и запускает:
+Что делает скрипт: достаёт из FAT-раздела (смещение 4 МиБ) `zImage`, `devicetree.dtb` и `uInitrd`, отрезает 64-байтный заголовок U-Boot у `uInitrd` (QEMU нужен «сырой» `cpio.gz`), делает копию DTB с PHY Ethernet на MDIO-адресе 7 (`qemu.dtb`, см. ниже), дополняет копию карты до степени двойки (модель SD-карты в QEMU принимает только такие размеры) и запускает:
 
 ```bash
 qemu-system-arm -M xilinx-zynq-a9 -m 1024 \
-    -kernel zImage -dtb devicetree.dtb -initrd initramfs.cpio.gz \
+    -kernel zImage -dtb qemu.dtb -initrd initramfs.cpio.gz \
     -append "console=ttyPS0,115200 earlycon" \
     -drive if=sd,format=raw,file=card.img,snapshot=on \
     -display none -monitor none -serial null -serial mon:stdio
 ```
+
+**Почему нужен отдельный DTB.** В DTS S9 PHY Ethernet описан на MDIO-адресе 1 (`ethernet-phy@1`), а модель GEM в QEMU (`xilinx-zynq-a9`) жёстко отвечает только на адресе 7, на остальных читается `0xffff`. С исходным DTB ядро не находит PHY, `eth0` не поднимается (`ip link set eth0 up` завершается ошибкой), а `udhcpc` из сервиса `networking` бесконечно печатает `read error: Network is down, reopening socket` — из-за ошибки в busybox таймаут в этом случае не уменьшается, `-b` не срабатывает, и `openrc default` не завершается, поэтому приглашение `login:` не появляется. На самой S9 PHY действительно на адресе 1, поэтому исправляется только копия DTB для QEMU; образ не меняется.
 
 После загрузки убедитесь, что корень — overlay поверх SquashFS:
 
@@ -322,7 +324,7 @@ sudo ROOT_PASSWORD_HASH="$(openssl passwd -6)" MODE=tmpfs \
     sh scripts/build-image-antminer-s9.sh
 ```
 
-Автоматическая проверка (то, что делает CI): `scripts/test-image-qemu.py` загружает образ дважды и проверяет overlay, запись в upper-слой и поведение после перезагрузки (в `tmpfs` файл исчезает, в `persistent` сохраняется).
+Автоматическая проверка (то, что делает CI): `scripts/test-image-qemu.py` загружает образ дважды (с тем же исправленным DTB и сетью `-nic user`) и проверяет overlay, запись в upper-слой и поведение после перезагрузки (в `tmpfs` файл исчезает, в `persistent` сохраняется). Полный вывод консоли каждой загрузки сохраняется в `*.qemu-boot<N>.log` рядом с образом; в CI эти логи публикуются как artifact `qemu-test-logs`.
 
 **Ограничения.** QEMU не запускает U-Boot, поэтому `boot.scr`, `BOOT.BIN`, `u-boot.img` и выбор источника загрузки так не проверить. Не эмулируются и особенности самой S9: NAND, PL, платы хешбордов, реальные тайминги DDR. Эмуляция проверяет ядро, DTB, initramfs, SquashFS/OverlayFS и запуск пользовательского пространства.
 

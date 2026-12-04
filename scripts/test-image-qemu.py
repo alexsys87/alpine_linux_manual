@@ -7,6 +7,12 @@ This checks the initramfs, SquashFS and OverlayFS logic, the userspace boot and
 persistence across a reboot (kept in persistent mode, lost in tmpfs mode).
 The image file itself is never modified (a padded temporary copy is used).
 
+QEMU's Zynq GEM answers MDIO only at PHY address 7, while the S9 DTB puts the PHY
+at address 1. Without a fix eth0 cannot be opened, busybox udhcpc then loops on
+"Network is down" forever and the boot never reaches a login prompt. So the test
+boots a copy of the DTB with the PHY moved to address 7 (needs dtc).
+The full console output of every boot is saved next to the image (*.qemu-boot*.log).
+
 Usage: test-image-qemu.py IMAGE KERNEL DTB INITRAMFS MODE [ROOT_PASSWORD]
 """
 import os
@@ -28,13 +34,33 @@ tmp_image = image + ".qemu-test"
 subprocess.run(["cp", "--sparse=always", image, tmp_image], check=True)
 os.truncate(tmp_image, padded)
 
+QEMU_GEM_PHY_ADDR = 7   # hard-wired in QEMU hw/arm/xilinx_zynq.c
+
+
+def make_qemu_dtb(src, dst):
+    """Copy the DTB with every ethernet PHY moved to QEMU's GEM PHY address."""
+    dts = subprocess.run(["dtc", "-q", "-I", "dtb", "-O", "dts", src], check=True,
+                         capture_output=True, text=True).stdout
+    rx = re.compile(r"(ethernet-phy@)[0-9a-f]+(\s*\{[^{}]*?\breg\s*=\s*<)[^>]*(>;)")
+    dts, n = rx.subn(rf"\g<1>{QEMU_GEM_PHY_ADDR:x}\g<2>{QEMU_GEM_PHY_ADDR:#04x}\g<3>", dts)
+    if n == 0:
+        print("WARN: no ethernet-phy node in the DTB, using it unchanged")
+    subprocess.run(["dtc", "-q", "-I", "dts", "-O", "dtb", "-o", dst, "-"],
+                   input=dts, check=True, text=True)
+
+
+qemu_dtb = image + ".qemu-test.dtb"
+make_qemu_dtb(dtb, qemu_dtb)
+boot_no = 0
+
 
 class Session:
     def __init__(self):
         cmd = [
             "qemu-system-arm", "-M", "xilinx-zynq-a9", "-m", "1024",
-            "-kernel", kernel, "-dtb", dtb, "-initrd", initramfs,
+            "-kernel", kernel, "-dtb", qemu_dtb, "-initrd", initramfs,
             "-drive", f"if=sd,format=raw,file={tmp_image}",
+            "-nic", "user,model=cadence_gem",   # slirp DHCP gives eth0 a lease
             "-append", "console=ttyPS0,115200 earlycon",
             "-display", "none", "-monitor", "none",
             "-serial", "null", "-serial", "stdio",   # ttyPS0 is the second UART
@@ -44,6 +70,9 @@ class Session:
         os.set_blocking(self.proc.stdout.fileno(), False)
         self.log = bytearray()
         self.n = 0
+        global boot_no
+        boot_no += 1
+        self.log_path = f"{image}.qemu-boot{boot_no}.log"
 
     def pump(self, wait=0.2):
         time.sleep(wait)
@@ -73,11 +102,17 @@ class Session:
                 break
         return None
 
+    def save_log(self):
+        with open(self.log_path, "wb") as f:
+            f.write(self.log)
+
     def fail(self, msg):
+        self.pump(0)
+        self.save_log()
         print(self.text()[-3000:])
-        print("FAIL:", msg)
+        print("FAIL:", msg, f"(full console log: {self.log_path})")
         self.proc.kill()
-        os.unlink(tmp_image)
+        cleanup()
         sys.exit(1)
 
     def login(self):
@@ -112,6 +147,14 @@ class Session:
     def stop(self):
         self.proc.kill()
         self.proc.wait()
+        self.pump(0)
+        self.save_log()
+
+
+def cleanup():
+    for f in (tmp_image, qemu_dtb):
+        if os.path.exists(f):
+            os.unlink(f)
 
 
 results = []
@@ -151,6 +194,6 @@ else:
     check("file is gone after a reboot (tmpfs)", not present)
 s.stop()
 
-os.unlink(tmp_image)
+cleanup()
 print("--- /proc/mounts (root) ---\n" + root)
 sys.exit(0 if all(results) else 1)

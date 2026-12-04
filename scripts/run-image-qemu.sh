@@ -10,7 +10,11 @@
 #   SNAPSHOT=0   keep writes in a copy "<image>.qemu.img" next to the image, so
 #                a persistent-mode image keeps its data between runs
 #   MEM_MIB=1024 RAM size      NET=1  add a user-mode NIC (GEM, NAT)
-# Needs: qemu-system-arm mtools (apt-get install qemu-system-arm mtools)
+# The DTB is booted with its ethernet PHY moved to MDIO address 7: QEMU's Zynq GEM
+# answers only there, and with the S9 address (1) eth0 cannot be opened, so
+# udhcpc loops on "Network is down" and the boot never reaches a login prompt.
+# Needs: qemu-system-arm mtools dtc
+#        (apt-get install qemu-system-arm mtools device-tree-compiler)
 # Exit the emulator with Ctrl+A, then X.
 set -eu
 
@@ -20,7 +24,7 @@ MEM_MIB=${MEM_MIB:-1024}
 NET=${NET:-0}
 BOOT_OFFSET_MIB=4   # the FAT partition starts at 4 MiB (see build-image-antminer-s9.sh)
 
-for cmd in qemu-system-arm mcopy truncate; do
+for cmd in qemu-system-arm mcopy truncate dtc; do
     command -v "$cmd" >/dev/null || { echo "Missing: $cmd" >&2; exit 1; }
 done
 [ -f "$IMG" ] || { echo "No such file: $IMG" >&2; exit 1; }
@@ -44,6 +48,11 @@ for f in zImage devicetree.dtb uInitrd; do
 done
 tail -c +65 "$TMP/uInitrd" > "$TMP/initramfs.cpio.gz"   # strip the 64-byte U-Boot header
 
+# Move the ethernet PHY to address 7, where QEMU's GEM model has it (see above).
+dtc -q -I dtb -O dts "$TMP/devicetree.dtb" |
+    sed '/ethernet-phy@[0-9a-f]* {/,/};/ { s/ethernet-phy@[0-9a-f]*/ethernet-phy@7/; s/reg = <[^>]*>;/reg = <0x07>;/; }' |
+    dtc -q -I dts -O dtb -o "$TMP/qemu.dtb" -
+
 # QEMU's SD card model needs a power-of-two size, so the card is a padded copy.
 if [ "$SNAPSHOT" = 1 ]; then
     CARD="$TMP/card.img"
@@ -64,7 +73,7 @@ NETARGS=
 echo ">>> Starting QEMU (Ctrl+A, X to exit). Card: $CARD (snapshot=$SNAPSHOT)" >&2
 # shellcheck disable=SC2086
 exec qemu-system-arm -M xilinx-zynq-a9 -m "$MEM_MIB" \
-    -kernel "$TMP/zImage" -dtb "$TMP/devicetree.dtb" -initrd "$TMP/initramfs.cpio.gz" \
+    -kernel "$TMP/zImage" -dtb "$TMP/qemu.dtb" -initrd "$TMP/initramfs.cpio.gz" \
     -append "console=ttyPS0,115200 earlycon" \
     -drive "if=sd,format=raw,file=$CARD,snapshot=$([ "$SNAPSHOT" = 1 ] && echo on || echo off)" \
     $NETARGS \
