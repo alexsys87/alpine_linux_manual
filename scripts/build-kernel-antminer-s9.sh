@@ -29,6 +29,18 @@ grep -q 'zynq-antminer-s9.dtb' "$DTS_DIR/Makefile" || \
     sed -i '0,/zynq-zc702.dtb/s//zynq-antminer-s9.dtb \\\n\tzynq-zc702.dtb/' "$DTS_DIR/Makefile"
 grep -q 'zynq-antminer-s9.dtb' "$DTS_DIR/Makefile" || { echo "Cannot register DTB in $DTS_DIR/Makefile" >&2; exit 1; }
 
+# Board patches (kernel/antminer-s9/patches/*.patch), applied once: a patch
+# that already reverse-applies is in the tree from an earlier run.
+for patch in "$BOARD_DIR"/patches/*.patch; do
+    [ -e "$patch" ] || continue
+    if git apply --reverse --check "$patch" 2>/dev/null; then
+        echo ">>> Already applied: $(basename "$patch")"
+    else
+        git apply "$patch"
+        echo ">>> Applied: $(basename "$patch")"
+    fi
+done
+
 export ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf-
 # Set but empty: with CONFIG_LOCALVERSION_AUTO off (antminer_s9.config) the
 # release then gets no "+"/"-dirty" suffix from the Makefile edited above.
