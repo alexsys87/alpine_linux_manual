@@ -166,7 +166,7 @@ VFS: Mounted root (ubifs filesystem) ...
 
 | Что | Результат |
 |---|---|
-| Сборка U-Boot v2026.10 с патчами (`scripts/build-uboot-antminer-s9.sh`) | SPL с драйвером NAND: `spl/boot.bin` 122 100 байт, меньше блока NAND (скрипт это проверяет). В DT SPL есть `memory-controller@e000e000` и `nand-controller@0,0`. В окружении по умолчанию: `script_offset_f=0x380000`, `script_size_f=0x40000` |
+| Сборка U-Boot v2026.10 с патчами (`scripts/build-uboot-antminer-s9.sh`) | SPL с драйвером NAND: `spl/boot.bin` 122 420 байт, меньше блока NAND (скрипт это проверяет). В DT SPL есть `memory-controller@e000e000` и `nand-controller@0,0`. В окружении по умолчанию: `script_offset_f=0x380000`, `script_size_f=0x40000` |
 | `scripts/test-uboot-qemu.py`, сценарий `spl` | SPL стартует, загружает `u-boot.img` с SD-карты и запускает его (первая версия патча, упавшая на плате с `### ERROR ### Please RESET the board ###`, на этом тесте падает так же) |
 | `scripts/test-uboot-qemu.py`, сценарий `nand` (QEMU без NAND) | окружение по умолчанию и `bootcmd_nand`, команда `fpga loadmk`, `boot-nand.scr` — корректный образ скрипта; `fit.itb` загружается через `bootm` с `0x6000000`, OpenRC стартует |
 | `scripts/test-image-qemu.py` | в DTB on-die ECC и разделы из таблицы выше |

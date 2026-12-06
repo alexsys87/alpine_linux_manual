@@ -1,4 +1,4 @@
-From c75eb6140539e0cddae8f4a7f52e0ee0216e783e Mon Sep 17 00:00:00 2001
+From 561b99290b762740037d6d5f4c02d6b0b139d732 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 6 Dec 2026 19:12:37 +0300
 Subject: [PATCH 1/2] mtd: rawnand: zynq: load U-Boot from NAND in SPL
@@ -8,15 +8,18 @@ and provides nand_spl_load_image()/nand_spl_adjust_offset() for
 common/spl/spl_nand.c, so in NAND boot mode SPL can load U-Boot proper
 (legacy image or FIT) from CONFIG_SYS_NAND_U_BOOT_OFFS.
 
-The NAND ops are called through the mtd_info hooks set by
-nand_scan_tail(). Two SPL options are selected:
-- SPL_MTD for the MTD uclass: without it binding this UCLASS_MTD
-  driver fails, and with it the SPL driver model (dm_init_and_scan()
-  returns -EPFNOSUPPORT and SPL hangs before its banner);
-- SPL_OF_TRANSLATE for the NAND base address: the controller node is
-  under the SMC "ranges" (reg <0 0 0x1000000>); untranslated it reads
-  as 0x0, the NAND commands go into OCM where SPL runs, the chip never
-  becomes ready and SPL hangs after "Trying to boot from NAND".
+Two SPL options are selected:
+- SPL_MTD: the MTD core and uclass. Reads go through mtd_read() and
+  mtd_block_isbad(); nand_scan_tail() sets no mtd->_read (only
+  _read_oob, which mtd_read() falls back to), so calling the hook
+  directly jumps to 0x0 and restarts SPL. Without the uclass binding
+  this UCLASS_MTD driver fails, and with it the SPL driver model
+  (dm_init_and_scan() returns -EPFNOSUPPORT, SPL hangs before its
+  banner).
+- SPL_OF_TRANSLATE: the controller node is under the SMC "ranges"
+  (reg <0 0 0x1000000>); untranslated its base reads as 0x0, the NAND
+  commands go into OCM where SPL runs, the chip never becomes ready and
+  SPL hangs after "Trying to boot from NAND".
 
 Bad blocks are skipped by their marker; SPL sets NAND_SKIP_BBTSCAN, so
 it neither needs the BBT code nor creates or rewrites the on-flash table
@@ -52,7 +55,7 @@ index 6084b614..f7351c9f 100644
  config NAND_ZYNQ_USE_BOOTLOADER1_TIMINGS
  	bool "Enable use of 1st stage bootloader timing for NAND"
 diff --git a/drivers/mtd/nand/raw/zynq_nand.c b/drivers/mtd/nand/raw/zynq_nand.c
-index ca1aff25..bc06f44d 100644
+index ca1aff25..17260f47 100644
 --- a/drivers/mtd/nand/raw/zynq_nand.c
 +++ b/drivers/mtd/nand/raw/zynq_nand.c
 @@ -1136,6 +1136,13 @@ static int zynq_nand_probe(struct udevice *dev)
@@ -79,10 +82,11 @@ index ca1aff25..bc06f44d 100644
 + * SPL NAND boot (common/spl/spl_nand.c): load U-Boot proper from NAND with
 + * the full driver above. Bad blocks are skipped the same way U-Boot proper
 + * and Linux skip them when the image is written (nand write / nandwrite).
-+ * The NAND ops are called through the mtd_info hooks set by
-+ * nand_scan_tail(). SPL_MTD is needed for the MTD uclass: without it binding
-+ * this UCLASS_MTD driver fails and with it the whole SPL driver model
-+ * (dm_init_and_scan() -EPFNOSUPPORT, "### ERROR ### Please RESET the board").
++ * SPL_MTD brings the MTD core and uclass into SPL: mtd_read() and
++ * mtd_block_isbad() are used (nand_scan_tail() sets no mtd->_read, only
++ * _read_oob, so the hook must not be called directly), and without the
++ * uclass binding this UCLASS_MTD driver fails and with it the whole SPL
++ * driver model (dm_init_and_scan() -EPFNOSUPPORT).
 + * SPL_OF_TRANSLATE is needed for the NAND base address: the controller node
 + * sits under the SMC "ranges" (reg <0 0 0x1000000>), and without translation
 + * it reads as 0x0, so the NAND commands would go into OCM, where SPL runs.
@@ -106,7 +110,7 @@ index ca1aff25..bc06f44d 100644
 +	block = sector & ~(mtd->erasesize - 1);
 +	end = sector + offs;
 +	for (; block <= end && block < mtd->size; block += mtd->erasesize) {
-+		if (mtd->_block_isbad(mtd, block)) {
++		if (mtd_block_isbad(mtd, block)) {
 +			offs += mtd->erasesize;
 +			end += mtd->erasesize;
 +		}
@@ -131,13 +135,12 @@ index ca1aff25..bc06f44d 100644
 +
 +		if (offs >= mtd->size)
 +			return -EIO;
-+		if (mtd->_block_isbad(mtd, block)) {
++		if (mtd_block_isbad(mtd, block)) {
 +			offs = block + mtd->erasesize;
 +			continue;
 +		}
-+		/* Returns the corrected bitflips (>= 0) or an error */
-+		ret = mtd->_read(mtd, offs, len, &retlen, buf);
-+		if (ret < 0 || retlen != len)
++		ret = mtd_read(mtd, offs, len, &retlen, buf);
++		if ((ret && !mtd_is_bitflip(ret)) || retlen != len)
 +			return -EIO;
 +		offs += len;
 +		buf += len;
