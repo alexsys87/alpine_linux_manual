@@ -31,6 +31,16 @@ cd "$WORKDIR/u-boot"
 
 export ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf-
 make bitmain_antminer_s9_defconfig
+# The mainline defconfig leaves CONFIG_USE_BOOTCOMMAND off, so the default
+# environment has no bootcmd: on an SD card without a saved environment U-Boot
+# counts down and stops at the prompt. Boot through distro boot, which finds
+# boot.scr on the SD card (see build-image-antminer-s9.sh).
+scripts/config --enable USE_BOOTCOMMAND --set-str BOOTCOMMAND "run distro_bootcmd"
+make olddefconfig
+grep -qx 'CONFIG_BOOTCOMMAND="run distro_bootcmd"' .config || {
+    echo "Failed to set CONFIG_BOOTCOMMAND" >&2
+    exit 1
+}
 make -j"$(nproc)"
 
 # SPL path: spl/boot.bin becomes BOOT.BIN, u-boot.img goes next to it.

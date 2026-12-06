@@ -8,8 +8,11 @@ are exercised. QEMU runs U-Boot proper (no SPL, no DDR init) and cannot report
 an SD boot mode, so the test build keeps its environment "nowhere" (defaults).
 
 Scenarios:
-  distro   mainline environment, "run distro_bootcmd": distro boot finds boot.scr
-           (the S9 default environment has no bootcmd, so plain "boot" does nothing)
+  autoboot nothing is typed: the default bootcmd (run distro_bootcmd, set by
+           build-uboot-antminer-s9.sh) must find boot.scr and start the kernel by
+           itself; the test ends at "Starting kernel" (see the cpufreq note below)
+  distro   autoboot interrupted, cpufreq switched off, then "boot" (= bootcmd):
+           distro boot finds boot.scr, the test logs in
   openwrt  bootcmd of the OpenWrt S9 U-Boot environment (antminer-s9-env.txt in
            the OpenWrt S9 target), typed in verbatim: import uEnv.txt from the SD
            card and run uenvcmd; the NAND fallback is replaced by a marker
@@ -105,9 +108,23 @@ def finish(ok, msg):
     sys.exit(0 if ok else 1)
 
 
-m = wait_for(r"antminer> $", 60)
+m = wait_for(r"Hit any key to stop autoboot", 60)
 if not m:
-    finish(False, "no U-Boot prompt")
+    finish(False, "no autoboot countdown (default environment without bootcmd?)")
+
+if scenario == "autoboot":
+    m = wait_for(r"(?m)^(Starting kernel|nand fallback reached|boot\.scr: loading or booting)",
+                 120, m.end())
+    if not m or m.group(1) != "Starting kernel":
+        finish(False, "autoboot did not start the kernel")
+    ok = "Booting Alpine" in text()
+    finish(ok, "autoboot ran boot.scr and started the kernel" if ok
+           else "kernel started, but not by boot.scr")
+
+send(" ")   # stop the countdown
+m = wait_for(r"antminer> $", 30, m.end())
+if not m:
+    finish(False, "no U-Boot prompt after stopping autoboot")
 
 # Under QEMU, after U-Boot (not with a direct -kernel boot) cpufreq-dt fails to set
 # the CPU clock (-EBUSY) and hits BUG() in cpufreq_online; the emulated SLCR
@@ -115,7 +132,7 @@ if not m:
 # through bootargs_extra, which boot.scr appends to the kernel command line.
 send("setenv bootargs_extra cpufreq.off=1\n")
 if scenario == "distro":
-    send("run distro_bootcmd\n")
+    send("boot\n")
 elif scenario == "openwrt":
     # bootcmd and loaduenv verbatim from antminer-s9-env.txt (OpenWrt S9 target);
     # nandboot replaced: QEMU has no S9 NAND.

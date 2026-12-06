@@ -39,6 +39,16 @@ sh scripts/build-uboot-antminer-s9.sh
 
 Проверенный на плате набор из OpenWrt-таргета S9 (`BOOT.BIN` = `verified-boot.bin`, `u-boot.img` из u-boot-xlnx, `uboot_env.bin`) тоже грузит образ из этого репозитория: его `bootcmd` читает `uEnv.txt` с SD-карты, а `uEnv.txt` образа запускает тот же `boot.scr`, что и mainline U-Boot. Подробнее — [SquashFS + OverlayFS](SquashFS-OverlayFS.md#14-готовый-образ-для-antminer-s9-скрипт-и-ci).
 
+## Автозагрузка (`bootcmd`)
+
+В mainline `bitmain_antminer_s9_defconfig` выключен `CONFIG_USE_BOOTCOMMAND`, поэтому во встроенном окружении нет `bootcmd`: на SD-карте без сохранённого окружения U-Boot не начинает отсчёт и останавливается на `antminer>`. Скрипт сборки после defconfig включает `CONFIG_USE_BOOTCOMMAND` с `CONFIG_BOOTCOMMAND="run distro_bootcmd"` (и проверяет, что значение попало в `.config`): distro boot находит `boot.scr` на SD-карте. Проверяется в QEMU сценарием `autoboot` из `scripts/test-uboot-qemu.py`; сборка без этой правки на той же проверке до отсчёта не доходит.
+
+Если на карте уже лежит `uboot.env` от старой сборки (сохранённый `saveenv`), он важнее встроенного окружения. Сбросить: `env default -a; saveenv`.
+
+## Свой `BOOT.BIN` + U-Boot из репозитория
+
+`u-boot.img` этой сборки — legacy-образ с адресом загрузки и входа `0x04000000`, его загружает и SPL из `verified-boot.bin` OpenWrt-таргета (`U-Boot SPL 2016.03`, читает `u-boot.img` с FAT). Положите в `UBOOT_DIR` для `build-image-antminer-s9.sh` свой `BOOT.BIN` и `u-boot.img` отсюда, **без** `uboot_env.bin`: этот U-Boot хранит окружение в `uboot.env` и файл OpenWrt не читает. Связка SPL 2016.03 + U-Boot 2026.10 на плате не проверялась.
+
 Особенности штатного конфига: окружение хранится в FAT и NAND (`CONFIG_ENV_IS_IN_FAT`, `CONFIG_ENV_IS_IN_NAND`), консоль — UART1, Ethernet — GEM0 с PHY по адресу 1, поддержка NAND включена. **Не затирайте штатный NAND**, пока не убедились, что загрузка с SD работает.
 
 Если вывода нет, проверьте источник загрузки и консольный UART; см. также [«Диагностику»](Troubleshooting.md).
