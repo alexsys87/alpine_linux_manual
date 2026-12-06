@@ -28,6 +28,10 @@ import subprocess
 import sys
 import time
 
+# Shell prompt at the end of the output. Alpine's busybox ash asks the terminal
+# for the cursor position (ESC[6n) right after printing the prompt.
+PROMPT = r"[#$] (?:\x1b\[[0-9;?]*[A-Za-z])*$"
+
 uboot, image, scenario = sys.argv[1:4]
 password = sys.argv[4] if len(sys.argv) > 4 else None
 TIMEOUT = int(os.environ.get("BOOT_TIMEOUT", "300"))
@@ -133,14 +137,14 @@ m = wait_for(r"login: $", TIMEOUT, m.end())
 if not m:
     finish(False, "no login prompt")
 send("root\n")
-r = wait_for(r"[Pp]assword: ?$|[#$] $", 30, m.end())
+r = wait_for(r"[Pp]assword: ?$|" + PROMPT, 30, m.end())
 if not r:
     finish(False, "neither a password prompt nor a shell after 'root'")
 if r.group(0).lower().startswith("password"):
     if not password:
         finish(False, "password asked, but the image should have an empty root password")
     send(password + "\n")
-    r = wait_for(r"[#$] $", 30, r.end())
+    r = wait_for(PROMPT, 30, r.end())
     if not r:
         finish(False, "no shell after the password")
 time.sleep(2)
