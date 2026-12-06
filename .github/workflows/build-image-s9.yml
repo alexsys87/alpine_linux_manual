@@ -78,7 +78,7 @@ jobs:
             "ROOTFS_TAR=$PWD/artifacts/rootfs/alpine-zynq-rootfs.tar.gz" \
             "KERNEL_DIR=$PWD/uboot-test-kernel" "UBOOT_DIR=$PWD/artifacts/uboot" \
             sh scripts/build-image-antminer-s9.sh
-          for scenario in distro openwrt; do
+          for scenario in autoboot distro openwrt; do
             sudo python3 scripts/test-uboot-qemu.py artifacts/uboot/u-boot-qemu-test.elf \
               test/uboot/alpine-zynq-s9-tmpfs.img "$scenario"
           done
