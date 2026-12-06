@@ -173,8 +173,8 @@ mkimage -A arm -O linux -T ramdisk -C gzip -d "$WORK/initramfs.cpio.gz" "$WORK/u
 
 echo ">>> 4/6 boot.scr, boot-nand.scr"
 # Map (the same as boot-nand.scr where it overlaps):
-#   0x3000000 scriptaddr (this script)   0x5000000 uInitrd
-#   0x6000000 fit.itb (up to 16 MiB)
+#   0x2000000 system.bit (optional)      0x3000000 scriptaddr (this script)
+#   0x5000000 uInitrd                    0x6000000 fit.itb (up to 16 MiB)
 # 0x5000000 and up is free once U-Boot has relocated to the top of RAM.
 # bootm runs the zImage from the FIT in place ("kernel_noload") with the FIT's
 # DTB; fdt_high/initrd_high from the S9 environment move the DTB and initrd
@@ -185,10 +185,14 @@ echo ">>> 4/6 boot.scr, boot-nand.scr"
 # (defined in the S9 environment) stops it until Linux takes it over.
 # bootargs_extra (unset by default) appends kernel parameters without rebuilding
 # the image: setenv bootargs_extra ...; saveenv at the U-Boot prompt.
+# Bitstream: if the FAT partition holds system.bit (a Vivado .bit file), it is
+# loaded into the PL with "fpga loadb" before the kernel. No system.bit: the PL
+# stays unconfigured; a failed load is reported and the boot goes on.
 cat > "$WORK/boot.cmd" <<CMD
 echo Booting Alpine (SquashFS + OverlayFS, $MODE)
 if test -z "\${devtype}"; then setenv devtype mmc; setenv devnum 0; setenv distro_bootpart 1; fi
 if env exists wdstop; then run wdstop; fi
+if test -e \${devtype} \${devnum}:\${distro_bootpart} system.bit; then echo boot.scr: loading the bitstream system.bit; if load \${devtype} \${devnum}:\${distro_bootpart} 0x2000000 system.bit && fpga loadb 0 0x2000000 \${filesize}; then echo boot.scr: system.bit loaded into the PL; else echo boot.scr: loading system.bit failed, booting without it; fi; fi
 setenv bootargs console=$CONSOLE earlycon \${bootargs_extra}
 if load \${devtype} \${devnum}:\${distro_bootpart} 0x6000000 fit.itb && load \${devtype} \${devnum}:\${distro_bootpart} 0x5000000 uInitrd; then bootm 0x6000000 0x5000000; fi
 echo boot.scr: loading or booting the kernel failed

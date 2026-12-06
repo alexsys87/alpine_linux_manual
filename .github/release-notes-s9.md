@@ -27,6 +27,10 @@ gunzip -c alpine-zynq-s9.img.gz | sudo dd of=/dev/sdX bs=4M conv=fsync status=pr
 - **Консоль (UART):** пользователь `root`, пароль пустой.
 - **SSH:** вход root по паролю разрешён, но пустой пароль sshd не принимает. Сначала задайте пароль в консоли командой `passwd`, затем `ssh root@<адрес платы>`. Адрес плата получает по DHCP: `ip addr show eth0`.
 
+## Битстрим
+
+Положите `.bit` из Vivado на FAT-раздел карты под именем `system.bit`, и `boot.scr` загрузит его в PL до старта ядра. На плате можно так: `mount -o remount,rw /boot && cp design.bit /boot/system.bit`. Если файла нет, PL остаётся ненастроенной.
+
 ## Установка в NAND одной командой
 
 Загрузитесь с SD-карты и выполните:
