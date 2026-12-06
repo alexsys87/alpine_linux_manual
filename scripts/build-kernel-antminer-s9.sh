@@ -30,13 +30,24 @@ grep -q 'zynq-antminer-s9.dtb' "$DTS_DIR/Makefile" || \
 grep -q 'zynq-antminer-s9.dtb' "$DTS_DIR/Makefile" || { echo "Cannot register DTB in $DTS_DIR/Makefile" >&2; exit 1; }
 
 export ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf-
+# Set but empty: with CONFIG_LOCALVERSION_AUTO off (antminer_s9.config) the
+# release then gets no "+"/"-dirty" suffix from the Makefile edited above.
+export LOCALVERSION=
 make multi_v7_defconfig
 scripts/kconfig/merge_config.sh -m .config "$BOARD_DIR/antminer_s9.config"
 make olddefconfig
+# merge_config.sh -m does not fail on options olddefconfig drops: check them.
+grep -v '^#' "$BOARD_DIR/antminer_s9.config" | grep '=' | while read -r opt; do
+    grep -qx "$opt" .config || { echo "Kernel option not applied: $opt" >&2; exit 1; }
+done
+grep -qx '# CONFIG_LOCALVERSION_AUTO is not set' .config || \
+    { echo "CONFIG_LOCALVERSION_AUTO is still on" >&2; exit 1; }
 make -j"$(nproc)" zImage modules dtbs
+RELEASE=$(cat include/config/kernel.release)
+case "$RELEASE" in *dirty*|*+) echo "Unexpected kernel release: $RELEASE" >&2; exit 1 ;; esac
 
 cp arch/arm/boot/zImage "$OUT/"
 cp "$DTS_DIR/zynq-antminer-s9.dtb" "$OUT/devicetree.dtb"
 make INSTALL_MOD_PATH="$OUT/modules" modules_install >/dev/null
 cp .config "$OUT/config"
-echo ">>> Done: $OUT/zImage, devicetree.dtb, modules/, config"
+echo ">>> Done ($RELEASE): $OUT/zImage, devicetree.dtb, modules/, config"

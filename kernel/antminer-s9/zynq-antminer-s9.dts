@@ -60,12 +60,68 @@
 	ps-clk-frequency = <33333333>;
 };
 
+/*
+ * Micron MT29F2G08ABAEAWP: 256 MiB SLC, 2 KiB pages, 64 B OOB, requires 4-bit
+ * ECC per 512 B. The NAND is shared with the OpenWrt S9 target
+ * (alexsys87/Antminer_S9_OpenWRT_23.05, zynq-s9.dts), so this node must match
+ * it exactly:
+ * - nand-ecc-mode = "on-die": the chip's own 4-bit ECC. Without it pl35x uses
+ *   its 1-bit Hamming engine ("ECC ... too weak") with a different OOB layout,
+ *   so data written by one system is unreadable to the other.
+ * - on-die ECC also selects pl35x's legacy BBT descriptors (pattern at OOB
+ *   offset 4). With the host-ECC default the kernel did not find OpenWrt's
+ *   bad block table, rescanned the chip and wrote its own table in a different
+ *   format into the same last blocks, and each system then overwrote the
+ *   other's table on every switch.
+ * - the same partitions as OpenWrt.
+ */
 &nfc0 {
 	status = "okay";
 	#address-cells = <1>;
 	#size-cells = <0>;
 	nand@0 {
 		reg = <0>;
+		arm,nand-cycle-t0 = <0x02>;
+		arm,nand-cycle-t1 = <0x02>;
+		arm,nand-cycle-t2 = <0x00>;
+		arm,nand-cycle-t3 = <0x01>;
+		arm,nand-cycle-t4 = <0x01>;
+		arm,nand-cycle-t5 = <0x01>;
+		arm,nand-cycle-t6 = <0x02>;
+		nand-bus-width = <8>;
+		nand-ecc-mode = "on-die";
+		nand-on-flash-bbt;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				label = "boot";
+				reg = <0x00000000 0x00080000>;
+			};
+			partition@80000 {
+				label = "uboot";
+				reg = <0x00080000 0x00280000>;
+			};
+			partition@300000 {
+				label = "fpga";
+				reg = <0x00300000 0x00400000>;
+			};
+			partition@700000 {
+				label = "uboot_env";
+				reg = <0x00700000 0x00080000>;
+			};
+			partition@780000 {
+				label = "kernel";
+				reg = <0x00780000 0x00a00000>;
+			};
+			partition@1180000 {
+				label = "rootfs";
+				reg = <0x01180000 0x0ee80000>;
+			};
+		};
 	};
 };
 
