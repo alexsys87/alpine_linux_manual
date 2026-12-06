@@ -1,0 +1,199 @@
+#!/bin/sh
+# nand_install: install Alpine into the NAND of the Antminer S9 control board
+# with one command. Run it as root on the system booted from the SD card
+# (alpine-zynq-s9 image); it writes the NAND layout of wiki/NAND-Install.md:
+#   boot    BOOT.BIN        (SPL)              u-boot  u-boot.img
+#   env     erased          (default env)      script  boot-nand.scr
+#   fpga    erased, or the bitstream image given with --bitstream
+#   kernel  fit.itb         (zImage + DTB)
+#   rootfs  UBI, volume "rootfs" (UBIFS): a copy of the running system
+# The boot files come from the FAT partition of the SD card (/boot). Every raw
+# partition is read back and compared with its file.
+#
+# Usage: nand_install [-y] [--no-rootfs] [--bitstream FILE] [--boot-dir DIR]
+#   -y               do not ask for confirmation
+#   --no-rootfs      write only the boot partitions (update U-Boot, the boot
+#                    script and the kernel, keep the system in NAND)
+#   --bitstream FILE also write a bitstream into "fpga": a legacy U-Boot image,
+#                    mkimage -A arm -T firmware -C none -n bitstream -d design.bin FILE
+#   --boot-dir DIR   take the boot files from DIR instead of /boot
+# After it finishes: set the boot jumper to NAND and remove the SD card.
+# NAND_INSTALL_TEST_MTD="N0 ... N6" (QEMU test only, nandsim): use these mtd
+# numbers for boot..rootfs instead of finding the partitions by name.
+set -eu
+
+YES=0
+WITH_ROOTFS=1
+BITSTREAM=
+BOOT_DIR=/boot
+PARTS="boot u-boot env script fpga kernel rootfs"
+
+die() { echo "nand_install: $*" >&2; exit 1; }
+log() { echo "nand_install: $*"; }
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -y) YES=1 ;;
+        --no-rootfs) WITH_ROOTFS=0 ;;
+        --bitstream) [ $# -ge 2 ] || die "--bitstream needs a file"; BITSTREAM=$2; shift ;;
+        --boot-dir) [ $# -ge 2 ] || die "--boot-dir needs a directory"; BOOT_DIR=$2; shift ;;
+        -h|--help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) die "unknown option: $1 (see --help)" ;;
+    esac
+    shift
+done
+
+[ "$(id -u)" = 0 ] || die "run as root"
+for cmd in flash_erase nandwrite nanddump ubiformat ubiattach ubidetach ubimkvol cmp od awk; do
+    command -v "$cmd" >/dev/null || die "missing $cmd (apk add mtd-utils-flash mtd-utils-nand mtd-utils-ubi)"
+done
+[ -r /proc/mtd ] || die "no /proc/mtd: the kernel has no MTD/NAND support"
+
+# The system must not run from NAND: the rootfs partition is reformatted.
+if awk '$2 == "/" && ($3 == "ubifs" || $1 ~ /^ubi/) { found = 1 } END { exit !found }' /proc/mounts; then
+    die "the root filesystem is in NAND; boot from the SD card first"
+fi
+
+# --- partitions: name -> /dev/mtdN, sizes from /proc/mtd ("mtdN: size erasesize "name"")
+mtd_by_name() {
+    awk -v n="\"$1\"" '$4 == n { sub(":", "", $1); print $1 }' /proc/mtd
+}
+mtd_size() {
+    awk -v d="$1:" '$1 == d { print $2 }' /proc/mtd
+}
+if [ -n "${NAND_INSTALL_TEST_MTD:-}" ]; then
+    set -- $NAND_INSTALL_TEST_MTD
+    [ $# -eq 7 ] || die "NAND_INSTALL_TEST_MTD needs 7 mtd numbers"
+    for p in $PARTS; do eval "DEV_$(echo "$p" | tr -d -)=mtd$1"; shift; done
+else
+    for p in $PARTS; do
+        d=$(mtd_by_name "$p")
+        [ -n "$d" ] || die "no NAND partition \"$p\" in /proc/mtd (an old kernel/DTB with another layout?)"
+        eval "DEV_$(echo "$p" | tr -d -)=$d"
+    done
+fi
+dev_of() { eval "echo \$DEV_$(echo "$1" | tr -d -)"; }
+
+# Expected sizes (hex as in /proc/mtd) of the fixed partitions.
+check_size() {
+    s=$(mtd_size "$(dev_of "$1")")
+    [ "$s" = "$2" ] || die "partition \"$1\" ($(dev_of "$1")) is 0x$s bytes, expected 0x$2: unexpected NAND layout"
+}
+check_size boot 00100000
+check_size u-boot 00200000
+check_size env 00080000
+check_size script 00080000
+check_size fpga 00280000
+check_size kernel 01000000
+
+# --- boot files
+MOUNTED_BOOT=0
+if [ "$BOOT_DIR" = /boot ] && ! awk '$2 == "/boot" { f = 1 } END { exit !f }' /proc/mounts; then
+    mount /boot || die "cannot mount /boot (the FAT partition of the SD card)"
+    MOUNTED_BOOT=1
+fi
+for f in BOOT.BIN u-boot.img boot-nand.scr fit.itb; do
+    [ -f "$BOOT_DIR/$f" ] || die "missing $BOOT_DIR/$f"
+done
+fsize() { stat -c %s "$1"; }
+fits() {   # file partition
+    [ "$(fsize "$1")" -le "$((0x$(mtd_size "$(dev_of "$2")")))" ] ||
+        die "$1 does not fit into the \"$2\" partition"
+}
+fits "$BOOT_DIR/BOOT.BIN" boot
+[ "$(fsize "$BOOT_DIR/BOOT.BIN")" -le 131072 ] || die "BOOT.BIN is larger than one NAND block"
+fits "$BOOT_DIR/u-boot.img" u-boot
+fits "$BOOT_DIR/boot-nand.scr" script
+fits "$BOOT_DIR/fit.itb" kernel
+if [ -n "$BITSTREAM" ]; then
+    [ -f "$BITSTREAM" ] || die "no such file: $BITSTREAM"
+    [ "$(od -An -tx1 -N4 "$BITSTREAM" | tr -d ' \n')" = 27051956 ] ||
+        die "$BITSTREAM is not a legacy U-Boot image (make it with mkimage -T firmware, see --help)"
+    fits "$BITSTREAM" fpga
+fi
+
+# --- confirmation
+echo "Install into NAND (from $BOOT_DIR and the running system):"
+for p in $PARTS; do
+    case "$p" in
+        boot) what=BOOT.BIN ;; u-boot) what=u-boot.img ;; env) what="erase (default environment)" ;;
+        script) what=boot-nand.scr ;; kernel) what=fit.itb ;;
+        fpga) what=${BITSTREAM:-"erase (no bitstream)"} ;;
+        rootfs) [ "$WITH_ROOTFS" = 1 ] && what="UBI + UBIFS, copy of /" || what="keep" ;;
+    esac
+    printf '  /dev/%-5s %-7s %s\n' "$(dev_of "$p")" "$p" "$what"
+done
+echo "Everything listed is erased first. The SD card is not changed."
+if [ "$YES" != 1 ]; then
+    printf 'Type yes to continue: '
+    read -r answer
+    [ "$answer" = yes ] || die "cancelled"
+fi
+
+WORK=$(mktemp -d)
+UBI_DEV=
+cleanup() {
+    for m in "$WORK/root" "$WORK/nand"; do
+        awk -v m="$m" '$2 == m { f = 1 } END { exit !f }' /proc/mounts && umount "$m"
+    done
+    [ -n "$UBI_DEV" ] && ubidetach -p "/dev/$(dev_of rootfs)" >/dev/null 2>&1
+    [ "$MOUNTED_BOOT" = 1 ] && umount /boot
+    rm -rf "$WORK"
+}
+trap cleanup EXIT INT TERM
+
+write_part() {   # partition file
+    dev=/dev/$(dev_of "$1")
+    log "$1: writing $(basename "$2") to $dev"
+    flash_erase -q "$dev" 0 0
+    nandwrite -q -p "$dev" "$2"
+    n=$(fsize "$2")
+    # nanddump skips bad blocks like nandwrite, so this compares the file data.
+    nanddump -q -s 0 -l "$n" -f "$WORK/check.bin" "$dev"
+    head -c "$n" "$WORK/check.bin" | cmp -s - "$2" || die "$1: read-back differs from $2"
+    rm -f "$WORK/check.bin"
+    log "$1: verified ($n bytes)"
+}
+erase_part() {
+    log "$1: erasing /dev/$(dev_of "$1")"
+    flash_erase -q "/dev/$(dev_of "$1")" 0 0
+}
+
+write_part boot "$BOOT_DIR/BOOT.BIN"
+write_part u-boot "$BOOT_DIR/u-boot.img"
+erase_part env
+write_part script "$BOOT_DIR/boot-nand.scr"
+if [ -n "$BITSTREAM" ]; then write_part fpga "$BITSTREAM"; else erase_part fpga; fi
+write_part kernel "$BOOT_DIR/fit.itb"
+
+if [ "$WITH_ROOTFS" = 1 ]; then
+    dev=/dev/$(dev_of rootfs)
+    log "rootfs: formatting $dev as UBI"
+    ubidetach -p "$dev" >/dev/null 2>&1 || true
+    ubiformat "$dev" -y -q
+    out=$(ubiattach -p "$dev")
+    UBI_DEV=$(echo "$out" | sed -n 's/^UBI device number \([0-9]*\).*/\1/p')
+    [ -n "$UBI_DEV" ] || die "ubiattach: $out"
+    ubimkvol "/dev/ubi$UBI_DEV" -N rootfs -m >/dev/null
+    mkdir -p "$WORK/nand" "$WORK/root"
+    mount -t ubifs "ubi$UBI_DEV:rootfs" "$WORK/nand"
+    # A bind mount of / shows the root without /proc, /sys, /dev, /boot, /tmp
+    # and other mount points; on the SD image it is the merged overlay.
+    mount --bind / "$WORK/root"
+    log "rootfs: copying the system ($(du -sh "$WORK/root" 2>/dev/null | cut -f1))"
+    cp -a "$WORK/root/." "$WORK/nand/"
+    cat > "$WORK/nand/etc/fstab" <<'EOF'
+ubi0:rootfs / ubifs defaults,noatime 0 0
+proc /proc proc defaults 0 0
+sysfs /sys sysfs defaults 0 0
+devpts /dev/pts devpts defaults 0 0
+tmpfs /tmp tmpfs defaults,nosuid,size=64m 0 0
+EOF
+    sync
+    umount "$WORK/root" "$WORK/nand"
+    ubidetach -p "$dev" >/dev/null
+    UBI_DEV=
+    log "rootfs: done"
+fi
+
+log "done. Set the boot jumper to NAND and remove the SD card (the SD card boots first)."

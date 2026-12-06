@@ -1,0 +1,47 @@
+Alpine Linux для управляющей платы **Bitmain Antminer S9** (Zynq-7010, 512 МиБ DDR3, NAND Micron MT29F2G08ABAEAWP). Всё собрано скриптами этого репозитория в GitHub Actions и проверено в QEMU.
+
+На плате проверены загрузка с SD-карты и установка Alpine в NAND по шагам из `wiki/NAND-Install.md` с последующей загрузкой из NAND. `nand_install` делает те же шаги; в CI он прогоняется в QEMU на симуляторе NAND (nandsim) с ID и раскладкой разделов этой платы.
+
+## Файлы
+
+| Файл | Что это |
+|---|---|
+| `alpine-zynq-s9.img.gz` | образ SD-карты. Корень — SquashFS + OverlayFS, изменения сохраняются на разделе 3 (ext4) |
+| `alpine-zynq-s9-tmpfs.img.gz` | тот же образ, но изменения живут в RAM и пропадают при перезагрузке |
+| `alpine-zynq-rootfs.tar.gz` | rootfs Alpine для Zynq (armv7) без ядра |
+| `SHA256SUMS` | контрольные суммы образов |
+
+В образе: mainline U-Boot v2026.10 с патчами для загрузки из NAND (`BOOT.BIN` + `u-boot.img`), ядро Linux 6.6.155 с DTS S9 в одном файле `fit.itb`, Alpine, `nand_install`.
+
+## Запись на SD-карту
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+gunzip -c alpine-zynq-s9.img.gz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress
+```
+
+Или balenaEtcher, он умеет писать `.img.gz` напрямую. Перемычку режима загрузки поставьте на SD. Консоль — UART, 115200 8N1.
+
+## Вход
+
+- **Консоль (UART):** пользователь `root`, пароль пустой.
+- **SSH:** вход root по паролю разрешён, но пустой пароль sshd не принимает. Сначала задайте пароль в консоли командой `passwd`, затем `ssh root@<адрес платы>`. Адрес плата получает по DHCP: `ip addr show eth0`.
+
+## Установка в NAND одной командой
+
+Загрузитесь с SD-карты и выполните:
+
+```sh
+nand_install
+```
+
+Скрипт показывает, что куда запишет, и ждёт `yes`. Затем он записывает `BOOT.BIN`, `u-boot.img`, `boot-nand.scr` и `fit.itb` и сверяет записанное. После этого форматирует UBI и копирует работающую систему в UBIFS.
+
+После этого поставьте перемычку на NAND и выньте карту: если карта вставлена, загрузка идёт с неё.
+
+Опции:
+- `-y` — без вопроса;
+- `--no-rootfs` — обновить только загрузчик, скрипт загрузки и ядро;
+- `--bitstream FILE` — записать битстрим.
+
+Подробнее — `wiki/NAND-Install.md`.

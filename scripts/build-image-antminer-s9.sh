@@ -30,6 +30,7 @@
 #   sudo apt-get install squashfs-tools cpio gzip u-boot-tools mtools dosfstools e2fsprogs fdisk
 #   sudo ROOTFS_TAR=... KERNEL_DIR=... UBOOT_DIR=... sh build-image-antminer-s9.sh
 set -eu
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P)
 
 MODE=${MODE:-tmpfs}
 BOOT_SIZE_MIB=${BOOT_SIZE_MIB:-64}
@@ -62,7 +63,7 @@ trap 'rm -rf "$WORK"' EXIT
 ROOTFS="$WORK/rootfs"
 mkdir -p "$ROOTFS"
 
-echo ">>> 1/6 Unpack rootfs and add kernel modules"
+echo ">>> 1/6 Unpack rootfs, add kernel modules and nand_install"
 tar --numeric-owner -xzf "$ROOTFS_TAR" -C "$ROOTFS"
 if [ -f "$KERNEL_DIR/modules.tar.gz" ]; then
     tar --numeric-owner -xzf "$KERNEL_DIR/modules.tar.gz" -C "$ROOTFS"
@@ -89,6 +90,18 @@ if [ -n "${ROOT_PASSWORD_HASH:-}" ]; then
 elif [ "$ROOT_PASSWORD_EMPTY" = 1 ]; then
     sed -i 's|^root:[^:]*:|root::|' "$ROOTFS/etc/shadow"
 fi
+# SSH: Alpine's sshd lets root in only with a key (PermitRootLogin
+# prohibit-password). Allow a root password login; empty passwords stay refused
+# (sshd's PermitEmptyPasswords no), so with the default empty root password set
+# one with passwd on the serial console first. sshd uses the first value it
+# reads, so the line goes on top, before any Include.
+SSHD_CONFIG="$ROOTFS/etc/ssh/sshd_config"
+if [ -f "$SSHD_CONFIG" ]; then
+    sed -i '/^[[:space:]]*PermitRootLogin[[:space:]]/d' "$SSHD_CONFIG"
+    sed -i '1i # Root may log in with a password (build-image-antminer-s9.sh)\nPermitRootLogin yes' "$SSHD_CONFIG"
+fi
+# nand_install: one-command install into the S9 NAND (wiki/NAND-Install.md).
+install -D -m 0755 "$SCRIPT_DIR/nand_install" "$ROOTFS/usr/sbin/nand_install"
 [ -x "$ROOTFS/sbin/init" ] || [ -L "$ROOTFS/sbin/init" ] || { echo "rootfs has no /sbin/init" >&2; exit 1; }
 BUSYBOX="$ROOTFS/bin/busybox.static"
 [ -x "$BUSYBOX" ] || { echo "rootfs has no bin/busybox.static (apk add busybox-static)" >&2; exit 1; }
