@@ -55,7 +55,7 @@
 
 - mainline SPL 2026.10 (`Trying to boot from MMC1`) → U-Boot 2026.10 (`DRAM: 512 MiB`, автозагрузка, distro boot нашёл `boot.scr`) → ядро 6.6.155 (видит 512 МиБ, `cpufreq` 666 МГц) → SquashFS + OverlayFS (ext4 на `mmcblk0p3`) → OpenRC без ошибок → вход root на `ttyPS0`;
 - Ethernet (GEM, RGMII, 100 Мбит/с), DHCP, `apk add` из сети;
-- NAND: таблица плохих блоков, шесть разделов, UBI от OpenWrt подключается (подстраница 512), `nanddump` всех разделов без неисправленных ошибок ECC.
+- NAND: таблица плохих блоков найдена, разделы прежней раскладки читаются, UBI, записанный на NAND раньше, подключается (подстраница 512), `nanddump` всех разделов без неисправленных ошибок ECC.
 
 Найденные при запуске недочёты исправлены и описаны в [wiki/Antminer-S9-Kernel.md](wiki/Antminer-S9-Kernel.md). На плате ещё не выполнялись запись на NAND из Linux и загрузка Alpine из NAND ([wiki/NAND-Install.md](wiki/NAND-Install.md)).
 

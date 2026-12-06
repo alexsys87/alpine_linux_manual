@@ -143,7 +143,7 @@ chroot "$ROOTFS" /bin/sh -ec '
 '
 
 # /boot is not mounted at boot (noauto): the FAT partition only holds boot files,
-# and a kernel built without vfat (e.g. the OpenWrt one) would fail the mount.
+# and a kernel built without vfat would fail the mount.
 # Mount it by hand when needed: mount /boot
 cat > "$ROOTFS/etc/fstab" <<'EOF'
 /dev/mmcblk0p1 /boot vfat noauto 0 0

@@ -6,6 +6,7 @@ on:
   push:
     paths:
       - 'scripts/build-uboot-antminer-s9.sh'
+      - 'uboot/antminer-s9/**'
       - '.github/workflows/build-uboot-s9.yml'
 
 jobs:

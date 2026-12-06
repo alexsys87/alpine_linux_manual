@@ -65,12 +65,12 @@ cp "$DTS_DIR/zynq-antminer-s9.dtb" "$OUT/devicetree.dtb"
 make INSTALL_MOD_PATH="$OUT/modules" modules_install >/dev/null
 cp .config "$OUT/config"
 
-# fit.itb for the NAND "kernel" partition (10 MiB, see wiki/NAND-Install.md).
-# It carries the same XZ zImage that boots from the SD card (bootz), as a
-# "kernel_noload" image: U-Boot runs the zImage where the FIT lies (0x2000000
-# after "nand read") and its decompressor unpacks the kernel to 0x8000, well
-# below. A raw Image does not fit (28 MB, LZMA 7.6 MiB), and in QEMU a raw
-# Image started by bootm saw no RAM ("Ignoring memory block 0x0 - 0x20000000"),
+# fit.itb for the NAND "kernel" partition (16 MiB, see wiki/NAND-Install.md).
+# It carries the same zImage that boots from the SD card (bootz), as a
+# "kernel_noload" image: U-Boot runs the zImage where the FIT lies (0x6000000
+# after "nboot" in the NAND boot script) and its decompressor unpacks the
+# kernel to 0x8000, well below. A raw Image is not used: in QEMU a raw Image
+# started by bootm saw no RAM ("Ignoring memory block 0x0 - 0x20000000"),
 # while this zImage FIT boots (scripts/test-uboot-qemu.py, scenario fit).
 FIT_DIR="$WORKDIR/fit"
 rm -rf "$FIT_DIR"
@@ -119,6 +119,6 @@ cat > "$FIT_DIR/fit.its" <<ITS
 ITS
 (cd "$FIT_DIR" && mkimage -f fit.its "$OUT/fit.itb" >/dev/null)
 FIT_SIZE=$(stat -c %s "$OUT/fit.itb")
-[ "$FIT_SIZE" -le 10485760 ] || \
-    { echo "fit.itb is $FIT_SIZE bytes, larger than the 10 MiB NAND kernel partition" >&2; exit 1; }
+[ "$FIT_SIZE" -le 16777216 ] || \
+    { echo "fit.itb is $FIT_SIZE bytes, larger than the 16 MiB NAND kernel partition" >&2; exit 1; }
 echo ">>> Done ($RELEASE): $OUT/zImage, devicetree.dtb, fit.itb ($FIT_SIZE bytes), modules/, config"

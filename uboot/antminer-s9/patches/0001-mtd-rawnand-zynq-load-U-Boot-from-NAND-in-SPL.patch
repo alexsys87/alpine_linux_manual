@@ -1,0 +1,137 @@
+From 4536f3a6fc9cd65f938073a1fc0d5ff43e144a70 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 6 Dec 2026 19:12:37 +0300
+Subject: [PATCH 1/2] mtd: rawnand: zynq: load U-Boot from NAND in SPL
+
+With CONFIG_SPL_NAND_SUPPORT the full zynq_nand driver is built into SPL
+and provides nand_spl_load_image()/nand_spl_adjust_offset() for
+common/spl/spl_nand.c, so in NAND boot mode SPL can load U-Boot proper
+(legacy image or FIT) from CONFIG_SYS_NAND_U_BOOT_OFFS.
+
+The MTD core is not built for SPL, so the NAND ops are called through
+the mtd_info hooks set by nand_scan_tail(). Bad blocks are skipped by
+their marker; SPL sets NAND_SKIP_BBTSCAN, so it neither needs the BBT
+code nor creates or rewrites the on-flash table (which, with on-die
+ECC, U-Boot proper and Linux share).
+---
+ drivers/mtd/nand/raw/Kconfig     |  9 +++-
+ drivers/mtd/nand/raw/zynq_nand.c | 79 ++++++++++++++++++++++++++++++++
+ 2 files changed, 87 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/mtd/nand/raw/Kconfig b/drivers/mtd/nand/raw/Kconfig
+index 6084b614..3ec9865d 100644
+--- a/drivers/mtd/nand/raw/Kconfig
++++ b/drivers/mtd/nand/raw/Kconfig
+@@ -571,10 +571,17 @@ config NAND_ZYNQ
+ 	select SPL_SYS_NAND_SELF_INIT
+ 	select SYS_NAND_SELF_INIT
+ 	select DM_MTD
++	select SPL_NAND_BASE if SPL_NAND_SUPPORT
++	select SPL_NAND_DRIVERS if SPL_NAND_SUPPORT
++	select SPL_NAND_ECC if SPL_NAND_SUPPORT
++	select SPL_NAND_IDENT if SPL_NAND_SUPPORT
++	select SPL_NAND_INIT if SPL_NAND_SUPPORT
++	select SYS_NAND_U_BOOT_LOCATIONS if SPL_NAND_SUPPORT
+ 	imply CMD_NAND
+ 	help
+ 	  This enables Nand driver support for Nand flash controller
+-	  found on Zynq SoC.
++	  found on Zynq SoC. With SPL_NAND_SUPPORT the same driver is used
++	  in SPL to load U-Boot from SYS_NAND_U_BOOT_OFFS (NAND boot mode).
+ 
+ config NAND_ZYNQ_USE_BOOTLOADER1_TIMINGS
+ 	bool "Enable use of 1st stage bootloader timing for NAND"
+diff --git a/drivers/mtd/nand/raw/zynq_nand.c b/drivers/mtd/nand/raw/zynq_nand.c
+index ca1aff25..e0190826 100644
+--- a/drivers/mtd/nand/raw/zynq_nand.c
++++ b/drivers/mtd/nand/raw/zynq_nand.c
+@@ -1136,6 +1136,13 @@ static int zynq_nand_probe(struct udevice *dev)
+ 
+ 	nand_chip->bbt_options = NAND_BBT_USE_FLASH;
+ 
++	/*
++	 * SPL only reads (U-Boot proper): no BBT code there, and it must never
++	 * create or rewrite the table. Bad blocks are found by their marker.
++	 */
++	if (IS_ENABLED(CONFIG_XPL_BUILD))
++		nand_chip->options |= NAND_SKIP_BBTSCAN;
++
+ 	/* Initialize the NAND flash interface on NAND controller */
+ 	if (zynq_nand_init_nand_flash(mtd, nand_chip->options) < 0) {
+ 		printf("%s: nand flash init failed\n", __func__);
+@@ -1299,3 +1306,75 @@ void board_nand_init(void)
+ 	if (ret && ret != -ENODEV)
+ 		pr_err("Failed to initialize %s. (error %d)\n", dev->name, ret);
+ }
++
++#if IS_ENABLED(CONFIG_XPL_BUILD)
++/*
++ * SPL NAND boot (common/spl/spl_nand.c): load U-Boot proper from NAND with
++ * the full driver above. Bad blocks are skipped the same way U-Boot proper
++ * and Linux skip them when the image is written (nand write / nandwrite).
++ * The MTD core is not built for SPL, so the NAND ops are called directly.
++ */
++static struct mtd_info *zynq_nand_spl_mtd(void)
++{
++	struct mtd_info *mtd = get_nand_dev_by_index(0);
++
++	return (mtd && mtd->erasesize) ? mtd : NULL;
++}
++
++u32 nand_spl_adjust_offset(u32 sector, u32 offs)
++{
++	struct mtd_info *mtd = zynq_nand_spl_mtd();
++	u32 block, end;
++
++	if (!mtd)
++		return offs;
++
++	/* Every bad block between sector and sector + offs moves offs on */
++	block = sector & ~(mtd->erasesize - 1);
++	end = sector + offs;
++	for (; block <= end && block < mtd->size; block += mtd->erasesize) {
++		if (mtd->_block_isbad(mtd, block)) {
++			offs += mtd->erasesize;
++			end += mtd->erasesize;
++		}
++	}
++
++	return offs;
++}
++
++int nand_spl_load_image(u32 offs, unsigned int size, void *dst)
++{
++	struct mtd_info *mtd = zynq_nand_spl_mtd();
++	u_char *buf = dst;
++
++	if (!mtd)
++		return -ENODEV;
++
++	while (size) {
++		u32 block = offs & ~(mtd->erasesize - 1);
++		u32 len = min_t(u32, size, block + mtd->erasesize - offs);
++		size_t retlen = 0;
++		int ret;
++
++		if (offs >= mtd->size)
++			return -EIO;
++		if (mtd->_block_isbad(mtd, block)) {
++			offs = block + mtd->erasesize;
++			continue;
++		}
++		/* Returns the corrected bitflips (>= 0) or an error */
++		ret = mtd->_read(mtd, offs, len, &retlen, buf);
++		if (ret < 0 || retlen != len)
++			return -EIO;
++		offs += len;
++		buf += len;
++		size -= len;
++	}
++
++	return 0;
++}
++
++void nand_deselect(void)
++{
++}
++#endif

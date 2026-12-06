@@ -63,7 +63,7 @@ jobs:
               "$mode" $PW
           done
 
-      - name: Test boot through U-Boot in QEMU (boot.scr, uEnv.txt)
+      - name: Test boot through U-Boot in QEMU (boot.scr, NAND boot parts)
         timeout-minutes: 20
         # Same image build, but its devicetree.dtb has the PHY at QEMU's MDIO
         # address 7 (see test-image-qemu.py); everything else is unchanged.
@@ -78,7 +78,7 @@ jobs:
             "ROOTFS_TAR=$PWD/artifacts/rootfs/alpine-zynq-rootfs.tar.gz" \
             "KERNEL_DIR=$PWD/uboot-test-kernel" "UBOOT_DIR=$PWD/artifacts/uboot" \
             sh scripts/build-image-antminer-s9.sh
-          for scenario in autoboot distro openwrt fit; do
+          for scenario in autoboot distro nand; do
             sudo python3 scripts/test-uboot-qemu.py artifacts/uboot/u-boot-qemu-test.elf \
               test/uboot/alpine-zynq-s9-tmpfs.img "$scenario"
           done

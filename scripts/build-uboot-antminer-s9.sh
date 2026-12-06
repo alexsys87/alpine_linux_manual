@@ -1,7 +1,9 @@
 #!/bin/sh
 # Build U-Boot (SPL + u-boot.img) for the Bitmain Antminer S9 control board
 # using the board support that is part of mainline U-Boot
-# (configs/bitmain_antminer_s9_defconfig, available since v2026.07).
+# (configs/bitmain_antminer_s9_defconfig, available since v2026.07) plus the
+# board patches in uboot/antminer-s9/patches (boot from NAND).
+# The same BOOT.BIN and u-boot.img boot from the SD card and from NAND.
 # Run on a Debian/Ubuntu host; root is needed only to install packages:
 #   sudo apt-get install build-essential bison flex libssl-dev libgnutls28-dev \
 #       python3 python3-dev python3-setuptools swig device-tree-compiler \
@@ -13,6 +15,7 @@ UBOOT_TAG=${UBOOT_TAG:-v2026.10}
 UBOOT_URL=${UBOOT_URL:-https://github.com/u-boot/u-boot.git}
 WORKDIR=${WORKDIR:-"$(pwd)/uboot-build"}
 OUT=${OUT:-"$WORKDIR/out"}
+BOARD_DIR="$(cd "$(dirname "$0")/.." && pwd)/uboot/antminer-s9"
 
 for cmd in git make arm-linux-gnueabihf-gcc dtc bison flex swig; do
     command -v "$cmd" >/dev/null || { echo "Missing: $cmd" >&2; exit 1; }
@@ -29,24 +32,49 @@ cd "$WORKDIR/u-boot"
     exit 1
 }
 
+# Board patches (uboot/antminer-s9/patches/*.patch), applied once: a patch
+# that already reverse-applies is in the tree from an earlier run.
+#   0001  zynq NAND driver in SPL: SPL loads u-boot.img from NAND
+#   0002  S9 defconfig/env: SPL NAND, NAND layout, boot script in NAND
+for patch in "$BOARD_DIR"/patches/*.patch; do
+    [ -e "$patch" ] || continue
+    if git apply --reverse --check "$patch" 2>/dev/null; then
+        echo ">>> Already applied: $(basename "$patch")"
+    else
+        git apply "$patch"
+        echo ">>> Applied: $(basename "$patch")"
+    fi
+done
+
 export ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf-
 make bitmain_antminer_s9_defconfig
 # The mainline defconfig leaves CONFIG_USE_BOOTCOMMAND off, so the default
-# environment has no bootcmd: on an SD card without a saved environment U-Boot
-# counts down and stops at the prompt. Boot through distro boot, which finds
-# boot.scr on the SD card (see build-image-antminer-s9.sh).
+# environment has no bootcmd: without a saved environment U-Boot counts down
+# and stops at the prompt. Boot through distro boot: it finds boot.scr on the
+# SD card, and without a bootable SD card sources the boot script in NAND
+# (bootcmd_nand at CONFIG_BOOT_SCRIPT_OFFSET; see wiki/NAND-Install.md).
 scripts/config --enable USE_BOOTCOMMAND --set-str BOOTCOMMAND "run distro_bootcmd"
 make olddefconfig
-grep -qx 'CONFIG_BOOTCOMMAND="run distro_bootcmd"' .config || {
-    echo "Failed to set CONFIG_BOOTCOMMAND" >&2
+# The options the patches add must survive olddefconfig.
+for opt in 'CONFIG_BOOTCOMMAND="run distro_bootcmd"' CONFIG_SPL_NAND_SUPPORT=y \
+           CONFIG_SYS_NAND_U_BOOT_OFFS=0x100000 CONFIG_ENV_OFFSET=0x300000 \
+           CONFIG_ENV_RANGE=0x80000 CONFIG_BOOT_SCRIPT_OFFSET=0x380000; do
+    grep -qx "$opt" .config || { echo "Missing in .config: $opt" >&2; exit 1; }
+done
+make -j"$(nproc)"
+
+# The BootROM reads the SPL from the first NAND block (128 KiB); keep it there.
+SPL_SIZE=$(stat -c %s spl/boot.bin)
+[ "$SPL_SIZE" -le 131072 ] || {
+    echo "spl/boot.bin is $SPL_SIZE bytes, more than one NAND block (131072)" >&2
     exit 1
 }
-make -j"$(nproc)"
 
 # SPL path: spl/boot.bin becomes BOOT.BIN, u-boot.img goes next to it.
 cp spl/boot.bin "$OUT/BOOT.BIN"
 cp u-boot.img "$OUT/u-boot.img"
-echo ">>> Done: $OUT/BOOT.BIN and $OUT/u-boot.img (put both on the FAT partition)"
+echo ">>> Done: $OUT/BOOT.BIN ($SPL_SIZE bytes) and $OUT/u-boot.img" \
+     "(on the FAT partition of the SD card, or in NAND: wiki/NAND-Install.md)"
 
 # QEMU_TEST_ELF=1: also build u-boot-qemu-test.elf for scripts/test-uboot-qemu.py.
 # QEMU's xilinx-zynq-a9 reports no SD/NAND boot mode, so env_init() finds no
