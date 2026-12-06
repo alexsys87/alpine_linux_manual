@@ -128,7 +128,8 @@ chroot "$ROOTFS" /bin/sh -ec '
     apk update
     apk upgrade
     apk add e2fsprogs e2fsprogs-extra dosfstools parted util-linux kmod \
-        busybox-static openssh chrony tzdata nano less iproute2 iptables
+        busybox-static openssh chrony tzdata nano less iproute2 iptables \
+        mtd-utils-ubi mtd-utils-flash mtd-utils-nand
     for svc in devfs dmesg mdev hwdrivers; do rc-update add "$svc" sysinit; done
     for svc in fsck root localmount hostname bootmisc swclock modules sysctl syslog hw-watchdog; do
         rc-update add "$svc" boot
@@ -142,7 +143,7 @@ chroot "$ROOTFS" /bin/sh -ec '
 '
 
 # /boot is not mounted at boot (noauto): the FAT partition only holds boot files,
-# and a kernel built without vfat (e.g. the OpenWrt one) would fail the mount.
+# and a kernel built without vfat would fail the mount.
 # Mount it by hand when needed: mount /boot
 cat > "$ROOTFS/etc/fstab" <<'EOF'
 /dev/mmcblk0p1 /boot vfat noauto 0 0

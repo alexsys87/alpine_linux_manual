@@ -7,6 +7,7 @@ on:
     paths:
       - 'kernel/antminer-s9/**'
       - 'scripts/build-kernel-antminer-s9.sh'
+      - 'scripts/make-fit-antminer-s9.sh'
       - '.github/workflows/build-kernel-s9.yml'
 
 jobs:
@@ -20,7 +21,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential bc bison flex libssl-dev \
             libelf-dev libncurses-dev gcc-arm-linux-gnueabihf \
-            device-tree-compiler kmod
+            device-tree-compiler kmod u-boot-tools
 
       - name: Build kernel
         run: sh scripts/build-kernel-antminer-s9.sh
@@ -34,5 +35,6 @@ jobs:
           path: |
             kernel-build/out/zImage
             kernel-build/out/devicetree.dtb
+            kernel-build/out/fit.itb
             kernel-build/out/config
             kernel-build/out/modules.tar.gz

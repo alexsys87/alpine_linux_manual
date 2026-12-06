@@ -198,15 +198,31 @@ check("no unknown sysctl keys during boot", "unknown key" not in s.boot_text)
 rel = s.run("uname -r")
 check(f"kernel release without a -dirty/+ suffix ({rel})",
       rel != "" and "dirty" not in rel and not rel.endswith("+"))
-# The S9 NAND is shared with OpenWrt: the DTB must select on-die ECC (and
-# with it the BBT format OpenWrt uses). QEMU has no NAND, so only the DT is
-# checked here.
+# NAND: the DTB must select on-die ECC (the mode and BBT format U-Boot uses
+# for this chip) and the partitions of the NAND layout (U-Boot patches,
+# wiki/NAND-Install.md). QEMU has no NAND, so only the DT is checked here.
 # /proc/device-tree is a symlink, which find does not enter as a start point:
 # search the real directory, and never run cat without a file (it would wait
 # on the console).
 ecc = s.run("f=$(find /sys/firmware/devicetree/base -path '*nand@0/nand-ecc-mode' | head -1); "
             "[ -n \"$f\" ] && tr -d '\\0' < \"$f\"; echo")
 check(f"NAND node uses on-die ECC ({ecc})", ecc == "on-die")
+NAND_LAYOUT = {  # label: (offset, size)
+    "boot": (0x0, 0x100000), "u-boot": (0x100000, 0x200000),
+    "env": (0x300000, 0x80000), "script": (0x380000, 0x80000),
+    "fpga": (0x400000, 0x280000), "kernel": (0x680000, 0x1000000),
+    "rootfs": (0x1680000, 0xe980000),
+}
+parts_raw = s.run(
+    "for d in $(find /sys/firmware/devicetree/base -path '*nand@0/partitions/partition@*' "
+    "-type d); do printf '%s=' \"$(tr -d '\\0' < $d/label)\"; "
+    "od -An -tx1 -v $d/reg | tr -d ' \\n'; printf ' '; done; echo")
+parts = {}
+for item in parts_raw.split():
+    label, _, reg = item.partition("=")
+    if len(reg) == 16:
+        parts[label] = (int(reg[:8], 16), int(reg[8:], 16))
+check(f"NAND partitions match the layout ({parts_raw.strip()})", parts == NAND_LAYOUT)
 mem = s.run("awk '/MemTotal/ {print $2}' /proc/meminfo")
 check(f"kernel sees at most 512 MiB (MemTotal {mem} kB)", mem.isdigit() and int(mem) <= 524288)
 root = s.run("grep ' / ' /proc/mounts")

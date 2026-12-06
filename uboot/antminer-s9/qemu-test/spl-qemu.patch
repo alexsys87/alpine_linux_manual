@@ -1,0 +1,34 @@
+QEMU-only SPL test build (scripts/test-uboot-qemu.py, scenario spl): no
+ps7_init (QEMU has no DDR controller model), SD boot whatever the boot mode
+register says. Never for the board.
+---
+diff --git a/arch/arm/mach-zynq/spl.c b/arch/arm/mach-zynq/spl.c
+index dc964dc2..882925cb 100644
+--- a/arch/arm/mach-zynq/spl.c
++++ b/arch/arm/mach-zynq/spl.c
+@@ -18,14 +18,14 @@
+ #if defined(CONFIG_DEBUG_UART_BOARD_INIT)
+ void board_debug_uart_init(void)
+ {
+-	ps7_init();
++	/* QEMU test build: QEMU has no DDR controller to set up */
+ }
+ #endif
+ 
+ void board_init_f(ulong dummy)
+ {
+ #if !defined(CONFIG_DEBUG_UART_BOARD_INIT)
+-	ps7_init();
++	/* QEMU test build: QEMU has no DDR controller to set up */
+ #endif
+ 
+ 	arch_cpu_init();
+@@ -46,6 +46,8 @@ u32 spl_boot_device(void)
+ {
+ 	u32 mode;
+ 
++	/* QEMU test build: QEMU reports no boot mode, boot from the SD card */
++	return BOOT_DEVICE_MMC1;
+ 	switch ((zynq_slcr_get_boot_mode()) & ZYNQ_BM_MASK) {
+ #ifdef CONFIG_SPL_SPI
+ 	case ZYNQ_BM_QSPI:

@@ -3,8 +3,8 @@
 
 test-image-qemu.py hands the kernel to QEMU directly; this test instead starts
 the S9 U-Boot (u-boot-qemu-test.elf, see build-uboot-antminer-s9.sh) and lets it
-boot the image, so boot.scr, uEnv.txt, the load addresses and the bootz hand-off
-are exercised. QEMU runs U-Boot proper (no SPL, no DDR init) and cannot report
+boot the image, so boot.scr, the load addresses and the bootm hand-off of
+fit.itb (zImage + DTB) are exercised. QEMU runs U-Boot proper (no SPL, no DDR init) and cannot report
 an SD boot mode, so the test build keeps its environment "nowhere" (defaults).
 
 Scenarios:
@@ -13,13 +13,28 @@ Scenarios:
            itself; the test ends at "Starting kernel" (see the cpufreq note below)
   distro   autoboot interrupted, cpufreq switched off, then "boot" (= bootcmd):
            distro boot finds boot.scr, the test logs in
-  openwrt  bootcmd of the OpenWrt S9 U-Boot environment (antminer-s9-env.txt in
-           the OpenWrt S9 target), typed in verbatim: import uEnv.txt from the SD
-           card and run uenvcmd; the NAND fallback is replaced by a marker
+  nand     the parts of the NAND boot that QEMU can run (it has no S9 NAND):
+           the default environment has the NAND boot script location of the
+           U-Boot patches (script_offset_f/script_size_f, used by bootcmd_nand)
+           and "fpga loadmk"; boot-nand.scr from the SD card is a valid script
+           image and runs to its end (both nboot calls fail without NAND, so
+           it must report no bitstream and a failed kernel load); fit.itb is
+           booted the way boot-nand.scr boots it ("bootm" of
+           the FIT at 0x6000000: zImage + dtb), with uInitrd added so the SD
+           image's root is found (boot.scr does the same from the SD card).
+           The test ends once OpenRC starts
 
 QEMU's GEM answers MDIO only at PHY address 7 (see test-image-qemu.py): boot an
-image whose devicetree.dtb has the PHY moved there, or eth0 never comes up and
-the Alpine boot stalls in udhcpc.
+image whose fit.itb carries a DTB with the PHY moved there (make-fit-antminer-s9.sh,
+as the CI workflow does), or eth0 never comes up and the Alpine boot stalls in
+udhcpc.
+
+  spl      the board's SPL from the QEMU test build (spl-qemu-test.bin, see
+           build-uboot-antminer-s9.sh) instead of U-Boot proper: SPL must start
+           (driver model with the NAND driver bound), load u-boot.img from the
+           SD card and start it; UBOOT_ELF is spl-qemu-test.bin here. U-Boot
+           proper from the card then stops at env_init (no boot mode in QEMU),
+           so the test ends once it starts
 
 Usage: test-uboot-qemu.py UBOOT_ELF IMAGE SCENARIO [ROOT_PASSWORD]
 Without ROOT_PASSWORD the image must allow a root login without a password.
@@ -49,8 +64,13 @@ card = image + ".uboot-test"
 subprocess.run(["cp", "--sparse=always", image, card], check=True)
 os.truncate(card, padded)
 
+if scenario == "spl":
+    # Raw SPL image with its DTB, at 0x0 (OCM) as the BootROM would put it.
+    load = ["-device", f"loader,file={uboot},addr=0x0,force-raw=on,cpu-num=0"]
+else:
+    load = ["-kernel", uboot]
 proc = subprocess.Popen(
-    ["qemu-system-arm", "-M", "xilinx-zynq-a9", "-m", "512", "-kernel", uboot,
+    ["qemu-system-arm", "-M", "xilinx-zynq-a9", "-m", "512", *load,
      "-drive", f"if=sd,format=raw,file={card}",
      "-nic", "user,model=cadence_gem",
      "-display", "none", "-monitor", "none",
@@ -108,12 +128,24 @@ def finish(ok, msg):
     sys.exit(0 if ok else 1)
 
 
+if scenario == "spl":
+    m = wait_for(r"(?m)^(Trying to boot from MMC1|.*ERROR.*|.*[Ff]ail.*|Missing DTB)\r?$", 60)
+    if not m or not m.group(1).startswith("Trying to boot from MMC1"):
+        finish(False, "SPL did not start or did not try the SD card")
+    if "U-Boot SPL" not in text():
+        finish(False, "no SPL banner")
+    # U-Boot proper announces itself on the debug UART, like SPL did.
+    m2 = wait_for(r"<debug_uart>", 60, m.end())
+    if not m2:
+        finish(False, "SPL did not start U-Boot proper from the SD card")
+    finish(True, "SPL started, loaded u-boot.img from the SD card and started it")
+
 m = wait_for(r"Hit any key to stop autoboot", 60)
 if not m:
     finish(False, "no autoboot countdown (default environment without bootcmd?)")
 
 if scenario == "autoboot":
-    m = wait_for(r"(?m)^(Starting kernel|nand fallback reached|boot\.scr: loading or booting)",
+    m = wait_for(r"(?m)^(Starting kernel|boot\.scr: loading or booting)",
                  120, m.end())
     if not m or m.group(1) != "Starting kernel":
         finish(False, "autoboot did not start the kernel")
@@ -131,22 +163,64 @@ if not m:
 # clocks are not the S9's. cpufreq is irrelevant to this test: switch it off
 # through bootargs_extra, which boot.scr appends to the kernel command line.
 send("setenv bootargs_extra cpufreq.off=1\n")
-if scenario == "distro":
+if scenario == "nand":
+    send("echo E\"NV=\"${script_offset_f}/${script_size_f}END\n")
+    # board_late_init_xilinx() sets script_offset_f (from
+    # CONFIG_BOOT_SCRIPT_OFFSET) as hex without "0x"; nand read takes both.
+    e = wait_for(r"ENV=(?:0x)?([0-9a-fA-F]+)/(?:0x)?([0-9a-fA-F]+)END", 30, m.end())
+    if not e or (int(e.group(1), 16), int(e.group(2), 16)) != (0x380000, 0x40000):
+        finish(False, "default environment lacks script_offset_f=0x380000 "
+                      "script_size_f=0x40000 (U-Boot patch 0002 not applied?)")
+    send("printenv bootcmd_nand\n")
+    e = wait_for(r"bootcmd_nand=.*\$\{script_offset_f\}.*\r?\n", 30, e.end())
+    if not e:
+        finish(False, "bootcmd_nand does not read the script at ${script_offset_f}")
+    send("fpga\n")
+    e = wait_for(r"loadmk", 30, e.end())
+    if not e:
+        finish(False, "no 'fpga loadmk' (boot-nand.scr loads the bitstream with it)")
+    send("load mmc 0:1 ${scriptaddr} boot-nand.scr && imi ${scriptaddr} && echo SCRIPT_OK\n")
+    e = wait_for(r"(?m)^SCRIPT_OK\r?$|Bad|Unknown|Failed|error", 30, e.end())
+    if not e or not e.group(0).startswith("SCRIPT_OK"):
+        finish(False, "boot-nand.scr is not a valid script image on the SD card")
+    # Run it: without NAND both nboot calls fail, so the script must take its
+    # "no bitstream" branch and end with its failure message (no syntax errors).
+    send("source ${scriptaddr}\n")
+    e = wait_for(r"boot-nand\.scr: loading or booting the kernel failed", 60, e.end())
+    if not e:
+        finish(False, "boot-nand.scr did not run to its end without NAND")
+    t = text()
+    for need in ("Booting Alpine from NAND", "boot-nand.scr: no bitstream in fpga"):
+        if need not in t:
+            finish(False, f"boot-nand.scr output lacks: {need}")
+    if "Unknown command" in t or "syntax error" in t:
+        finish(False, "boot-nand.scr: unknown command or syntax error")
+    m = e
+    send("setenv bootargs console=ttyPS0,115200 earlycon ${bootargs_extra}\n")
+    send("load mmc 0:1 0x6000000 fit.itb && load mmc 0:1 0x5000000 uInitrd "
+         "&& bootm 0x6000000 0x5000000\n")
+    m = wait_for(r"(?m)^(Starting kernel.*|ERROR.*|Bad .*|.*(?:failed|Unable to).*)\r?$",
+                 120, m.end())
+    if not m or not m.group(0).startswith("Starting kernel"):
+        finish(False, "bootm of fit.itb did not start the kernel")
+    t = text()
+    for need in ("Using 'config-1' configuration", "Kernel Image (no loading done)",
+                 "Booting using the fdt blob"):
+        if need not in t:
+            finish(False, f"U-Boot output lacks: {need}")
+    m2 = wait_for(r"OpenRC [0-9.]+ is starting up", TIMEOUT, m.end())
+    if not m2:
+        finish(False, "kernel from fit.itb did not reach OpenRC")
+    ok = "Machine model: Bitmain Antminer S9 Board" in text()
+    finish(ok, "NAND env, boot-nand.scr image, fit.itb booted by bootm at 0x6000000, "
+               "OpenRC started" if ok
+           else "kernel started, but not with the S9 dtb from the FIT")
+elif scenario == "distro":
     send("boot\n")
-elif scenario == "openwrt":
-    # bootcmd and loaduenv verbatim from antminer-s9-env.txt (OpenWrt S9 target);
-    # nandboot replaced: QEMU has no S9 NAND.
-    send("setenv loaduenv 'fatload mmc ${devnum}:1 ${scriptaddr} uEnv.txt'\n")
-    send("setenv nandboot 'echo nand fallback reached'\n")
-    send("setenv bootcmd 'if run loaduenv; then echo Importing uEnv.txt from SD card ...; "
-         "env import -t ${scriptaddr} ${filesize}; fi; if test -n \"${uenvcmd}\"; then "
-         "echo Running uenvcmd from uEnv.txt ...; run uenvcmd; fi; "
-         "echo Booting from NAND ...; run nandboot'\n")
-    send("run bootcmd\n")
 else:
     finish(False, f"unknown scenario {scenario}")
 
-m = wait_for(r"(?m)^(Starting kernel|nand fallback reached|boot\.scr: loading or booting)",
+m = wait_for(r"(?m)^(Starting kernel|boot\.scr: loading or booting)",
              120, m.end())
 if not m or m.group(1) != "Starting kernel":
     finish(False, "U-Boot did not start the kernel")

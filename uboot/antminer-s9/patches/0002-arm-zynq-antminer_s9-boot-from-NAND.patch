@@ -1,0 +1,106 @@
+From 77ccf3c636953a16482c8d01b98267ba97349518 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 6 Dec 2026 19:12:37 +0300
+Subject: [PATCH 2/2] arm: zynq: antminer_s9: boot from NAND
+
+- SPL: the NAND controller (smcc, nfc0) in the SPL device tree,
+  CONFIG_SPL_NAND_SUPPORT, U-Boot proper at 0x100000.
+- Environment at 0x300000 (as before) with a 512 KiB range, so a bad
+  block there is skipped.
+- Distro boot: bootcmd_nand sources a boot script from NAND at
+  0x380000. board_late_init_xilinx() sets script_offset_f from
+  CONFIG_BOOT_SCRIPT_OFFSET (default 0xfc0000 on Zynq) whatever the
+  default environment says, so the offset is set there; script_size_f
+  (0x40000) comes from the default environment.
+
+NAND layout (128 KiB blocks): boot 0x0 (1 MiB, SPL), u-boot 0x100000
+(2 MiB), env 0x300000 (512 KiB), script 0x380000 (512 KiB), fpga
+0x400000 (2.5 MiB), kernel 0x680000 (16 MiB), rootfs 0x1680000 (rest).
+---
+ arch/arm/dts/bitmain-antminer-s9-u-boot.dtsi | 13 +++++++++++++
+ configs/bitmain_antminer_s9_defconfig        |  5 +++++
+ include/configs/bitmain_antminer_s9.h        | 14 ++++++++++++++
+ 3 files changed, 32 insertions(+)
+ create mode 100644 arch/arm/dts/bitmain-antminer-s9-u-boot.dtsi
+
+diff --git a/arch/arm/dts/bitmain-antminer-s9-u-boot.dtsi b/arch/arm/dts/bitmain-antminer-s9-u-boot.dtsi
+new file mode 100644
+index 00000000..e7acdc2b
+--- /dev/null
++++ b/arch/arm/dts/bitmain-antminer-s9-u-boot.dtsi
+@@ -0,0 +1,13 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * The NAND controller in SPL: in NAND boot mode SPL loads u-boot.img from
++ * NAND (CONFIG_SPL_NAND_SUPPORT, CONFIG_SYS_NAND_U_BOOT_OFFS).
++ */
++
++&smcc {
++	bootph-all;
++};
++
++&nfc0 {
++	bootph-all;
++};
+diff --git a/configs/bitmain_antminer_s9_defconfig b/configs/bitmain_antminer_s9_defconfig
+index f171f504..cc59316a 100644
+--- a/configs/bitmain_antminer_s9_defconfig
++++ b/configs/bitmain_antminer_s9_defconfig
+@@ -7,6 +7,8 @@ CONFIG_SYS_L2CACHE_OFF=y
+ CONFIG_ARCH_ZYNQ=y
+ CONFIG_TEXT_BASE=0x4000000
+ CONFIG_ENV_OFFSET=0x300000
++CONFIG_ENV_RANGE=0x80000
++CONFIG_BOOT_SCRIPT_OFFSET=0x380000
+ CONFIG_DM_GPIO=y
+ CONFIG_DEFAULT_DEVICE_TREE="bitmain-antminer-s9"
+ CONFIG_SPL_STACK_R_ADDR=0x200000
+@@ -19,6 +21,7 @@ CONFIG_SPL_STACK_R=y
+ CONFIG_SYS_BOOTM_LEN=0x3c00000
+ CONFIG_SYS_LOAD_ADDR=0x0
+ CONFIG_SPL=y
++CONFIG_SPL_NAND_SUPPORT=y
+ CONFIG_DEBUG_UART_BASE=0xe0001000
+ CONFIG_DEBUG_UART=y
+ CONFIG_REMAKE_ELF=y
+@@ -88,6 +91,8 @@ CONFIG_MMC_SDHCI_ZYNQ=y
+ CONFIG_MTD_RAW_NAND=y
+ CONFIG_NAND_ZYNQ=y
+ CONFIG_NAND_ZYNQ_USE_BOOTLOADER1_TIMINGS=y
++CONFIG_SYS_NAND_BLOCK_SIZE=0x20000
++CONFIG_SYS_NAND_U_BOOT_OFFS=0x100000
+ CONFIG_SYS_NAND_ONFI_DETECTION=y
+ CONFIG_MII=y
+ CONFIG_ZYNQ_GEM=y
+diff --git a/include/configs/bitmain_antminer_s9.h b/include/configs/bitmain_antminer_s9.h
+index 3662668c..f81731ba 100644
+--- a/include/configs/bitmain_antminer_s9.h
++++ b/include/configs/bitmain_antminer_s9.h
+@@ -9,6 +9,19 @@
+ #define CFG_SYS_SDRAM_BASE	0x00000000
+ #define CFG_SYS_SDRAM_SIZE	0x40000000
+ 
++/*
++ * NAND layout (128 KiB blocks):
++ *   0x0000000 boot    1 MiB    SPL (boot.bin), read by the BootROM
++ *   0x0100000 u-boot  2 MiB    u-boot.img (CONFIG_SYS_NAND_U_BOOT_OFFS)
++ *   0x0300000 env     512 KiB  environment (CONFIG_ENV_OFFSET/ENV_RANGE)
++ *   0x0380000 script  512 KiB  boot script for distro boot (bootcmd_nand):
++ *                              script_offset_f is set at run time from
++ *                              CONFIG_BOOT_SCRIPT_OFFSET, its size here
++ *   0x0400000 fpga    2.5 MiB  bitstream (optional)
++ *   0x0680000 kernel  16 MiB
++ *   0x1680000 rootfs  rest (UBI)
++ */
++
+ #define CFG_EXTRA_ENV_SETTINGS \
+ 	"pxefile_addr_r=0x2000000\0" \
+ 	"scriptaddr=0x3000000\0" \
+@@ -17,6 +30,7 @@
+ 	"initrd_high=0xefff000\0" \
+ 	"devnum=0\0" \
+ 	"wdstop=mw f8005000 ABC000\0" \
++	"script_size_f=0x40000\0" \
+ 	BOOTENV
+ 
+ #include <configs/zynq-common.h>

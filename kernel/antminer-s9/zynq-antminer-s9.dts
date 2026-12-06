@@ -61,19 +61,28 @@
 };
 
 /*
- * Micron MT29F2G08ABAEAWP: 256 MiB SLC, 2 KiB pages, 64 B OOB, requires 4-bit
- * ECC per 512 B. The NAND is shared with the OpenWrt S9 target
- * (alexsys87/Antminer_S9_OpenWRT_23.05, zynq-s9.dts), so this node must match
- * it exactly:
- * - nand-ecc-mode = "on-die": the chip's own 4-bit ECC. Without it pl35x uses
- *   its 1-bit Hamming engine ("ECC ... too weak") with a different OOB layout,
- *   so data written by one system is unreadable to the other.
+ * Micron MT29F2G08ABAEAWP: 256 MiB SLC, 2 KiB pages, 64 B OOB, 128 KiB blocks,
+ * requires 4-bit ECC per 512 B.
+ * - nand-ecc-mode = "on-die": the chip's own 4-bit ECC, the mode U-Boot's
+ *   zynq_nand driver uses for this chip. Without it pl35x uses its 1-bit
+ *   Hamming engine ("ECC ... too weak") with a different OOB layout, so data
+ *   written by U-Boot would be unreadable in Linux and the other way round.
  * - on-die ECC also selects pl35x's legacy BBT descriptors (pattern at OOB
- *   offset 4). With the host-ECC default the kernel did not find OpenWrt's
- *   bad block table, rescanned the chip and wrote its own table in a different
- *   format into the same last blocks, and each system then overwrote the
- *   other's table on every switch.
- * - the same partitions as OpenWrt.
+ *   offset 4), the same format U-Boot reads and writes. With the host-ECC
+ *   default the kernel did not find U-Boot's bad block table, rescanned the
+ *   chip and wrote its own table in a different format into the same last
+ *   blocks.
+ * - Partitions: the layout of the S9 U-Boot patches
+ *   (uboot/antminer-s9/patches/0002, include/configs/bitmain_antminer_s9.h)
+ *   and wiki/NAND-Install.md; keep all three in sync.
+ *     boot    SPL (BOOT.BIN), read by the BootROM from the first block
+ *     u-boot  u-boot.img (CONFIG_SYS_NAND_U_BOOT_OFFS)
+ *     env     U-Boot environment (one 128 KiB copy, 4 blocks for bad ones)
+ *     script  boot script sourced by distro boot (script_offset_f)
+ *     fpga    bitstream as a legacy U-Boot image; the full 7z010 bitstream
+ *             is 2083740 bytes = 16 blocks, plus 4 spare blocks
+ *     kernel  fit.itb (zImage + DTB), up to 16 MiB
+ *     rootfs  UBI (UBIFS volume "rootfs")
  */
 &nfc0 {
 	status = "okay";
@@ -99,27 +108,31 @@
 
 			partition@0 {
 				label = "boot";
-				reg = <0x00000000 0x00080000>;
+				reg = <0x00000000 0x00100000>;
 			};
-			partition@80000 {
-				label = "uboot";
-				reg = <0x00080000 0x00280000>;
+			partition@100000 {
+				label = "u-boot";
+				reg = <0x00100000 0x00200000>;
 			};
 			partition@300000 {
+				label = "env";
+				reg = <0x00300000 0x00080000>;
+			};
+			partition@380000 {
+				label = "script";
+				reg = <0x00380000 0x00080000>;
+			};
+			partition@400000 {
 				label = "fpga";
-				reg = <0x00300000 0x00400000>;
+				reg = <0x00400000 0x00280000>;
 			};
-			partition@700000 {
-				label = "uboot_env";
-				reg = <0x00700000 0x00080000>;
-			};
-			partition@780000 {
+			partition@680000 {
 				label = "kernel";
-				reg = <0x00780000 0x00a00000>;
+				reg = <0x00680000 0x01000000>;
 			};
-			partition@1180000 {
+			partition@1680000 {
 				label = "rootfs";
-				reg = <0x01180000 0x0ee80000>;
+				reg = <0x01680000 0x0e980000>;
 			};
 		};
 	};

@@ -1,8 +1,9 @@
 #!/bin/sh
 # Run an Antminer S9 SD-card image (from build-image-antminer-s9.sh) in QEMU
 # without the board. QEMU emulates a generic Zynq-7000 (xilinx-zynq-a9); it does
-# not run U-Boot or the S9 hardware: the kernel, DTB and initramfs are taken from
-# the image's FAT partition and passed to QEMU directly; the image is the SD card.
+# not run U-Boot or the S9 hardware: the kernel and DTB (unpacked from fit.itb)
+# and the initramfs are taken from the image's FAT partition and passed to QEMU
+# directly; the image is the SD card.
 #
 # Usage:   sh run-image-qemu.sh alpine-zynq-s9-tmpfs.img[.gz]
 # Options (environment):
@@ -13,8 +14,8 @@
 # The DTB is booted with its ethernet PHY moved to MDIO address 7: QEMU's Zynq GEM
 # answers only there, and with the S9 address (1) eth0 cannot be opened, so
 # udhcpc loops on "Network is down" and the boot never reaches a login prompt.
-# Needs: qemu-system-arm mtools dtc
-#        (apt-get install qemu-system-arm mtools device-tree-compiler)
+# Needs: qemu-system-arm mtools dtc dumpimage
+#        (apt-get install qemu-system-arm mtools device-tree-compiler u-boot-tools)
 # Exit the emulator with Ctrl+A, then X.
 set -eu
 
@@ -24,7 +25,7 @@ MEM_MIB=${MEM_MIB:-512}
 NET=${NET:-0}
 BOOT_OFFSET_MIB=4   # the FAT partition starts at 4 MiB (see build-image-antminer-s9.sh)
 
-for cmd in qemu-system-arm mcopy truncate dtc; do
+for cmd in qemu-system-arm mcopy truncate dtc dumpimage; do
     command -v "$cmd" >/dev/null || { echo "Missing: $cmd" >&2; exit 1; }
 done
 [ -f "$IMG" ] || { echo "No such file: $IMG" >&2; exit 1; }
@@ -41,11 +42,14 @@ case "$IMG" in
     *) RAW=$IMG ;;
 esac
 
-# Kernel, DTB and initramfs come from the image itself.
+# Kernel, DTB and initramfs come from the image itself: fit.itb holds the
+# zImage (image 0) and the DTB (image 1).
 OFFSET=$((BOOT_OFFSET_MIB * 1048576))
-for f in zImage devicetree.dtb uInitrd; do
+for f in fit.itb uInitrd; do
     mcopy -i "$RAW@@$OFFSET" "::$f" "$TMP/$f" || { echo "Cannot read $f from the image" >&2; exit 1; }
 done
+dumpimage -T flat_dt -p 0 -o "$TMP/zImage" "$TMP/fit.itb" >/dev/null
+dumpimage -T flat_dt -p 1 -o "$TMP/devicetree.dtb" "$TMP/fit.itb" >/dev/null
 tail -c +65 "$TMP/uInitrd" > "$TMP/initramfs.cpio.gz"   # strip the 64-byte U-Boot header
 
 # Move the ethernet PHY to address 7, where QEMU's GEM model has it (see above).

@@ -1,0 +1,156 @@
+From 561b99290b762740037d6d5f4c02d6b0b139d732 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 6 Dec 2026 19:12:37 +0300
+Subject: [PATCH 1/2] mtd: rawnand: zynq: load U-Boot from NAND in SPL
+
+With CONFIG_SPL_NAND_SUPPORT the full zynq_nand driver is built into SPL
+and provides nand_spl_load_image()/nand_spl_adjust_offset() for
+common/spl/spl_nand.c, so in NAND boot mode SPL can load U-Boot proper
+(legacy image or FIT) from CONFIG_SYS_NAND_U_BOOT_OFFS.
+
+Two SPL options are selected:
+- SPL_MTD: the MTD core and uclass. Reads go through mtd_read() and
+  mtd_block_isbad(); nand_scan_tail() sets no mtd->_read (only
+  _read_oob, which mtd_read() falls back to), so calling the hook
+  directly jumps to 0x0 and restarts SPL. Without the uclass binding
+  this UCLASS_MTD driver fails, and with it the SPL driver model
+  (dm_init_and_scan() returns -EPFNOSUPPORT, SPL hangs before its
+  banner).
+- SPL_OF_TRANSLATE: the controller node is under the SMC "ranges"
+  (reg <0 0 0x1000000>); untranslated its base reads as 0x0, the NAND
+  commands go into OCM where SPL runs, the chip never becomes ready and
+  SPL hangs after "Trying to boot from NAND".
+
+Bad blocks are skipped by their marker; SPL sets NAND_SKIP_BBTSCAN, so
+it neither needs the BBT code nor creates or rewrites the on-flash table
+(which, with on-die ECC, U-Boot proper and Linux share).
+---
+ drivers/mtd/nand/raw/Kconfig     | 11 ++++-
+ drivers/mtd/nand/raw/zynq_nand.c | 85 ++++++++++++++++++++++++++++++++
+ 2 files changed, 95 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/mtd/nand/raw/Kconfig b/drivers/mtd/nand/raw/Kconfig
+index 6084b614..f7351c9f 100644
+--- a/drivers/mtd/nand/raw/Kconfig
++++ b/drivers/mtd/nand/raw/Kconfig
+@@ -571,10 +571,19 @@ config NAND_ZYNQ
+ 	select SPL_SYS_NAND_SELF_INIT
+ 	select SYS_NAND_SELF_INIT
+ 	select DM_MTD
++	select SPL_MTD if SPL_NAND_SUPPORT
++	select SPL_OF_TRANSLATE if SPL_NAND_SUPPORT
++	select SPL_NAND_BASE if SPL_NAND_SUPPORT
++	select SPL_NAND_DRIVERS if SPL_NAND_SUPPORT
++	select SPL_NAND_ECC if SPL_NAND_SUPPORT
++	select SPL_NAND_IDENT if SPL_NAND_SUPPORT
++	select SPL_NAND_INIT if SPL_NAND_SUPPORT
++	select SYS_NAND_U_BOOT_LOCATIONS if SPL_NAND_SUPPORT
+ 	imply CMD_NAND
+ 	help
+ 	  This enables Nand driver support for Nand flash controller
+-	  found on Zynq SoC.
++	  found on Zynq SoC. With SPL_NAND_SUPPORT the same driver is used
++	  in SPL to load U-Boot from SYS_NAND_U_BOOT_OFFS (NAND boot mode).
+ 
+ config NAND_ZYNQ_USE_BOOTLOADER1_TIMINGS
+ 	bool "Enable use of 1st stage bootloader timing for NAND"
+diff --git a/drivers/mtd/nand/raw/zynq_nand.c b/drivers/mtd/nand/raw/zynq_nand.c
+index ca1aff25..17260f47 100644
+--- a/drivers/mtd/nand/raw/zynq_nand.c
++++ b/drivers/mtd/nand/raw/zynq_nand.c
+@@ -1136,6 +1136,13 @@ static int zynq_nand_probe(struct udevice *dev)
+ 
+ 	nand_chip->bbt_options = NAND_BBT_USE_FLASH;
+ 
++	/*
++	 * SPL only reads (U-Boot proper): no BBT code there, and it must never
++	 * create or rewrite the table. Bad blocks are found by their marker.
++	 */
++	if (IS_ENABLED(CONFIG_XPL_BUILD))
++		nand_chip->options |= NAND_SKIP_BBTSCAN;
++
+ 	/* Initialize the NAND flash interface on NAND controller */
+ 	if (zynq_nand_init_nand_flash(mtd, nand_chip->options) < 0) {
+ 		printf("%s: nand flash init failed\n", __func__);
+@@ -1299,3 +1306,81 @@ void board_nand_init(void)
+ 	if (ret && ret != -ENODEV)
+ 		pr_err("Failed to initialize %s. (error %d)\n", dev->name, ret);
+ }
++
++#if IS_ENABLED(CONFIG_XPL_BUILD)
++/*
++ * SPL NAND boot (common/spl/spl_nand.c): load U-Boot proper from NAND with
++ * the full driver above. Bad blocks are skipped the same way U-Boot proper
++ * and Linux skip them when the image is written (nand write / nandwrite).
++ * SPL_MTD brings the MTD core and uclass into SPL: mtd_read() and
++ * mtd_block_isbad() are used (nand_scan_tail() sets no mtd->_read, only
++ * _read_oob, so the hook must not be called directly), and without the
++ * uclass binding this UCLASS_MTD driver fails and with it the whole SPL
++ * driver model (dm_init_and_scan() -EPFNOSUPPORT).
++ * SPL_OF_TRANSLATE is needed for the NAND base address: the controller node
++ * sits under the SMC "ranges" (reg <0 0 0x1000000>), and without translation
++ * it reads as 0x0, so the NAND commands would go into OCM, where SPL runs.
++ */
++static struct mtd_info *zynq_nand_spl_mtd(void)
++{
++	struct mtd_info *mtd = get_nand_dev_by_index(0);
++
++	return (mtd && mtd->erasesize) ? mtd : NULL;
++}
++
++u32 nand_spl_adjust_offset(u32 sector, u32 offs)
++{
++	struct mtd_info *mtd = zynq_nand_spl_mtd();
++	u32 block, end;
++
++	if (!mtd)
++		return offs;
++
++	/* Every bad block between sector and sector + offs moves offs on */
++	block = sector & ~(mtd->erasesize - 1);
++	end = sector + offs;
++	for (; block <= end && block < mtd->size; block += mtd->erasesize) {
++		if (mtd_block_isbad(mtd, block)) {
++			offs += mtd->erasesize;
++			end += mtd->erasesize;
++		}
++	}
++
++	return offs;
++}
++
++int nand_spl_load_image(u32 offs, unsigned int size, void *dst)
++{
++	struct mtd_info *mtd = zynq_nand_spl_mtd();
++	u_char *buf = dst;
++
++	if (!mtd)
++		return -ENODEV;
++
++	while (size) {
++		u32 block = offs & ~(mtd->erasesize - 1);
++		u32 len = min_t(u32, size, block + mtd->erasesize - offs);
++		size_t retlen = 0;
++		int ret;
++
++		if (offs >= mtd->size)
++			return -EIO;
++		if (mtd_block_isbad(mtd, block)) {
++			offs = block + mtd->erasesize;
++			continue;
++		}
++		ret = mtd_read(mtd, offs, len, &retlen, buf);
++		if ((ret && !mtd_is_bitflip(ret)) || retlen != len)
++			return -EIO;
++		offs += len;
++		buf += len;
++		size -= len;
++	}
++
++	return 0;
++}
++
++void nand_deselect(void)
++{
++}
++#endif

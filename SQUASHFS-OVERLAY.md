@@ -282,10 +282,10 @@ mount --bind /mnt/data/var-lib-myapp /var/lib/myapp
 
 ## 14. Запуск образа в QEMU без платы
 
-Образ можно запустить без платы: QEMU эмулирует обобщённую плату Zynq-7000 (машина `xilinx-zynq-a9`: Cortex-A9, Cadence UART/GEM, SDHCI), а образ подключается к ней как SD-карта. Скрипт `scripts/run-image-qemu.sh` берёт `zImage`, `devicetree.dtb` и `uInitrd` из FAT-раздела самого образа, поэтому нужен один файл — `alpine-zynq-s9-<режим>.img` (или `.img.gz` из artifact `alpine-zynq-s9-images`).
+Образ можно запустить без платы: QEMU эмулирует обобщённую плату Zynq-7000 (машина `xilinx-zynq-a9`: Cortex-A9, Cadence UART/GEM, SDHCI), а образ подключается к ней как SD-карта. Скрипт `scripts/run-image-qemu.sh` берёт `fit.itb` и `uInitrd` из FAT-раздела самого образа и достаёт из `fit.itb` `zImage` и DTB (`dumpimage`), поэтому нужен один файл — `alpine-zynq-s9-<режим>.img` (или `.img.gz` из artifact `alpine-zynq-s9-images`).
 
 ```bash
-sudo apt-get install -y qemu-system-arm mtools device-tree-compiler
+sudo apt-get install -y qemu-system-arm mtools device-tree-compiler u-boot-tools
 sh scripts/run-image-qemu.sh alpine-zynq-s9-tmpfs.img.gz
 ```
 
@@ -298,7 +298,7 @@ sh scripts/run-image-qemu.sh alpine-zynq-s9-tmpfs.img.gz
 | `MEM_MIB=512` | объём RAM (как на S9) |
 | `NET=1` | добавляет сетевую карту в режиме NAT (`-nic user`) |
 
-Что делает скрипт: достаёт из FAT-раздела (смещение 4 МиБ) `zImage`, `devicetree.dtb` и `uInitrd`, отрезает 64-байтный заголовок U-Boot у `uInitrd` (QEMU нужен «сырой» `cpio.gz`), делает копию DTB с PHY Ethernet на MDIO-адресе 7 (`qemu.dtb`, см. ниже), дополняет копию карты до степени двойки (модель SD-карты в QEMU принимает только такие размеры) и запускает:
+Что делает скрипт: достаёт из FAT-раздела (смещение 4 МиБ) `fit.itb` и `uInitrd`, распаковывает из `fit.itb` `zImage` и `devicetree.dtb` (`dumpimage -p 0` и `-p 1`), отрезает 64-байтный заголовок U-Boot у `uInitrd` (QEMU нужен «сырой» `cpio.gz`), делает копию DTB с PHY Ethernet на MDIO-адресе 7 (`qemu.dtb`, см. ниже), дополняет копию карты до степени двойки (модель SD-карты в QEMU принимает только такие размеры) и запускает:
 
 ```bash
 qemu-system-arm -M xilinx-zynq-a9 -m 512 \
@@ -326,9 +326,9 @@ sudo ROOT_PASSWORD_HASH="$(openssl passwd -6)" MODE=tmpfs \
 
 Автоматическая проверка (то, что делает CI): `scripts/test-image-qemu.py` загружает образ дважды (с тем же исправленным DTB и сетью `-nic user`) и проверяет overlay, запись в upper-слой и поведение после перезагрузки (в `tmpfs` файл исчезает, в `persistent` сохраняется). Полный вывод консоли каждой загрузки сохраняется в `*.qemu-boot<N>.log` рядом с образом; в CI эти логи публикуются как artifact `qemu-test-logs`.
 
-**Загрузка через U-Boot.** `scripts/test-image-qemu.py` подаёт ядро в QEMU напрямую, поэтому отдельно есть `scripts/test-uboot-qemu.py`: он запускает в QEMU сам U-Boot для S9 (тестовая сборка `u-boot-qemu-test.elf`, см. [U-Boot для S9](Antminer-S9-U-Boot.md)) и даёт ему загрузить образ тремя путями: `autoboot` — ничего не вводится, встроенный `bootcmd` (`run distro_bootcmd`) сам находит `boot.scr` и запускает ядро; `distro` — то же через `boot` после остановки отсчёта, до входа root; `openwrt` — дословно `bootcmd` из окружения U-Boot OpenWrt-таргета S9 (импорт `uEnv.txt`, `uenvcmd`), до входа root. Пути со входом проверяют, что ядро видит не больше 512 МиБ. QEMU грузит U-Boot proper без SPL и не сообщает режим загрузки с SD, поэтому в тестовой сборке окружение «нигде» (только значения по умолчанию); на плату её не ставить. Особенность эмуляции: после U-Boot (в отличие от прямой подачи ядра) драйвер `cpufreq-dt` в QEMU не может сменить частоту CPU и падает в `BUG()`, поэтому тест передаёт ядру `cpufreq.off=1` через `bootargs_extra`.
+**Загрузка через U-Boot.** `scripts/test-image-qemu.py` подаёт ядро в QEMU напрямую, поэтому отдельно есть `scripts/test-uboot-qemu.py`: он запускает в QEMU сам U-Boot для S9 (тестовая сборка `u-boot-qemu-test.elf`, см. [U-Boot для S9](Antminer-S9-U-Boot.md)) и проверяет загрузку четырьмя сценариями. `spl`: SPL платы из тестовой сборки (`spl-qemu-test.bin`) стартует, загружает `u-boot.img` с SD-карты и запускает его. `autoboot`: ничего не вводится, встроенный `bootcmd` (`run distro_bootcmd`) сам находит `boot.scr` и запускает ядро. `distro`: то же через `boot` после остановки отсчёта, до входа root. `nand`: то, что из загрузки через NAND можно проверить без NAND (её в QEMU нет). Проверяется, что в окружении по умолчанию есть место скрипта загрузки в NAND и команда `fpga loadmk`, что `boot-nand.scr` — корректный образ скрипта, и что `fit.itb` грузится через `bootm` с адреса `0x6000000`, как это делает `boot-nand.scr` (до старта OpenRC). Пути со входом проверяют, что ядро видит не больше 512 МиБ. QEMU грузит U-Boot proper без SPL и не сообщает режим загрузки с SD, поэтому в тестовой сборке окружение «нигде» (только значения по умолчанию); на плату её не ставить. Особенность эмуляции: после U-Boot (в отличие от прямой подачи ядра) драйвер `cpufreq-dt` в QEMU не может сменить частоту CPU и падает в `BUG()`, поэтому тест передаёт ядру `cpufreq.off=1` через `bootargs_extra`.
 
-**Ограничения.** Не проверить в QEMU: `BOOT.BIN`/SPL, инициализацию DDR, выбор источника загрузки перемычками, сохранение окружения, сам watchdog S9 (модели SWDT в QEMU нет), NAND, PL, реальные тайминги DDR. Эмуляция проверяет U-Boot proper с `boot.scr`/`uEnv.txt`, ядро, DTB, initramfs, SquashFS/OverlayFS и запуск пользовательского пространства.
+**Ограничения.** Не проверить в QEMU: `BOOT.BIN`/SPL, инициализацию DDR, выбор источника загрузки перемычками, сохранение окружения, сам watchdog S9 (модели SWDT в QEMU нет), NAND, PL, реальные тайминги DDR. Эмуляция проверяет U-Boot proper с `boot.scr`, ядро, DTB, initramfs, SquashFS/OverlayFS и запуск пользовательского пространства.
 
 ## 15. Источники и ссылки
 

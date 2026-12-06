@@ -1,18 +1,21 @@
 #!/bin/sh
-# Build a Linux kernel (zImage + dtb + modules) for the Bitmain Antminer S9.
+# Build a Linux kernel (zImage + dtb + modules) for the Bitmain Antminer S9,
+# plus fit.itb (zImage + dtb): the kernel file the SD card and NAND boot from.
 # The S9 is not in mainline Linux, so its DTS comes from kernel/antminer-s9/.
 # Run on a Debian/Ubuntu host; root is needed only to install packages:
 #   sudo apt-get install build-essential bc bison flex libssl-dev libelf-dev \
-#       libncurses-dev gcc-arm-linux-gnueabihf device-tree-compiler kmod
+#       libncurses-dev gcc-arm-linux-gnueabihf device-tree-compiler kmod \
+#       u-boot-tools
 set -eu
 
 KERNEL_TAG=${KERNEL_TAG:-v6.6.155}
 KERNEL_URL=${KERNEL_URL:-https://github.com/gregkh/linux.git}
-BOARD_DIR=$(cd "$(dirname "$0")/../kernel/antminer-s9" && pwd -P)
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P)
+BOARD_DIR=$(cd "$SCRIPT_DIR/../kernel/antminer-s9" && pwd -P)
 WORKDIR=${WORKDIR:-"$(pwd)/kernel-build"}
 OUT=${OUT:-"$WORKDIR/out"}
 
-for cmd in git make arm-linux-gnueabihf-gcc bc bison flex dtc depmod; do
+for cmd in git make arm-linux-gnueabihf-gcc bc bison flex dtc depmod mkimage; do
     command -v "$cmd" >/dev/null || { echo "Missing: $cmd" >&2; exit 1; }
 done
 
@@ -62,4 +65,9 @@ cp arch/arm/boot/zImage "$OUT/"
 cp "$DTS_DIR/zynq-antminer-s9.dtb" "$OUT/devicetree.dtb"
 make INSTALL_MOD_PATH="$OUT/modules" modules_install >/dev/null
 cp .config "$OUT/config"
-echo ">>> Done ($RELEASE): $OUT/zImage, devicetree.dtb, modules/, config"
+
+# fit.itb (zImage + DTB): the kernel file the SD card and NAND boot from
+# (scripts/make-fit-antminer-s9.sh, wiki/NAND-Install.md).
+sh "$SCRIPT_DIR/make-fit-antminer-s9.sh" "$OUT/zImage" "$OUT/devicetree.dtb" "$OUT/fit.itb" "$RELEASE"
+FIT_SIZE=$(stat -c %s "$OUT/fit.itb")
+echo ">>> Done ($RELEASE): $OUT/zImage, devicetree.dtb, fit.itb ($FIT_SIZE bytes), modules/, config"
