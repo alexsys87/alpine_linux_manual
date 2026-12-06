@@ -44,19 +44,42 @@ jobs:
           sudo apt-get install -y squashfs-tools cpio gzip u-boot-tools mtools \
             dosfstools e2fsprogs fdisk qemu-system-arm device-tree-compiler
 
-      - name: Test images in QEMU (throwaway root password)
+      - name: Test images in QEMU
         timeout-minutes: 30
+        # tmpfs: the default empty root password (login without a password);
+        # persistent: a throwaway password hash, so both login paths are tested.
         run: |
           HASH=$(openssl passwd -6 citest)
           for mode in tmpfs persistent; do
-            sudo env "ROOT_PASSWORD_HASH=$HASH" "MODE=$mode" "OUT=$PWD/test/$mode" \
+            if [ "$mode" = persistent ]; then PW_ENV="ROOT_PASSWORD_HASH=$HASH"; PW=citest
+            else PW_ENV="ROOT_PASSWORD_EMPTY=1"; PW=; fi
+            sudo env "$PW_ENV" "MODE=$mode" "OUT=$PWD/test/$mode" \
               "ROOTFS_TAR=$PWD/artifacts/rootfs/alpine-zynq-rootfs.tar.gz" \
               "KERNEL_DIR=$PWD/artifacts/kernel" "UBOOT_DIR=$PWD/artifacts/uboot" \
               sh scripts/build-image-antminer-s9.sh
             sudo python3 scripts/test-image-qemu.py \
               "test/$mode/alpine-zynq-s9-$mode.img" artifacts/kernel/zImage \
               artifacts/kernel/devicetree.dtb "test/$mode/initramfs.cpio.gz" \
-              "$mode" citest
+              "$mode" $PW
+          done
+
+      - name: Test boot through U-Boot in QEMU (boot.scr, uEnv.txt)
+        timeout-minutes: 20
+        # Same image build, but its devicetree.dtb has the PHY at QEMU's MDIO
+        # address 7 (see test-image-qemu.py); everything else is unchanged.
+        run: |
+          mkdir -p test/uboot/kernel
+          cp artifacts/kernel/zImage artifacts/kernel/modules.tar.gz test/uboot/kernel/
+          dtc -q -I dtb -O dts artifacts/kernel/devicetree.dtb |
+            sed '/ethernet-phy@[0-9a-f]* {/,/};/ { s/ethernet-phy@[0-9a-f]*/ethernet-phy@7/; s/reg = <[^>]*>;/reg = <0x07>;/; }' |
+            dtc -q -I dts -O dtb -o test/uboot/kernel/devicetree.dtb -
+          sudo env MODE=tmpfs "OUT=$PWD/test/uboot" \
+            "ROOTFS_TAR=$PWD/artifacts/rootfs/alpine-zynq-rootfs.tar.gz" \
+            "KERNEL_DIR=$PWD/test/uboot/kernel" "UBOOT_DIR=$PWD/artifacts/uboot" \
+            sh scripts/build-image-antminer-s9.sh
+          for scenario in distro openwrt; do
+            sudo python3 scripts/test-uboot-qemu.py artifacts/uboot/u-boot-qemu-test.elf \
+              test/uboot/alpine-zynq-s9-tmpfs.img "$scenario"
           done
 
       - name: Upload QEMU console logs
@@ -64,10 +87,12 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: qemu-test-logs
-          path: test/*/*.qemu-boot*.log
+          path: |
+            test/*/*.qemu-boot*.log
+            test/uboot/*.uboot-*.log
           if-no-files-found: ignore
 
-      - name: Build release images (root password locked)
+      - name: Build release images (empty root password, console login only)
         run: |
           for mode in tmpfs persistent; do
             sudo env "MODE=$mode" "OUT=$PWD/images/$mode" \

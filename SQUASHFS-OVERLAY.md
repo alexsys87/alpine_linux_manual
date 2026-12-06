@@ -295,13 +295,13 @@ sh scripts/run-image-qemu.sh alpine-zynq-s9-tmpfs.img.gz
 |---|---|
 | `SNAPSHOT=1` (по умолчанию) | все записи отбрасываются при выходе, сам образ не меняется |
 | `SNAPSHOT=0` | записи сохраняются в копии `<образ>.qemu.img` рядом с образом (нужен распакованный `.img`); так в persistent-образе данные переживают перезапуск эмулятора |
-| `MEM_MIB=1024` | объём RAM |
+| `MEM_MIB=512` | объём RAM (как на S9) |
 | `NET=1` | добавляет сетевую карту в режиме NAT (`-nic user`) |
 
 Что делает скрипт: достаёт из FAT-раздела (смещение 4 МиБ) `zImage`, `devicetree.dtb` и `uInitrd`, отрезает 64-байтный заголовок U-Boot у `uInitrd` (QEMU нужен «сырой» `cpio.gz`), делает копию DTB с PHY Ethernet на MDIO-адресе 7 (`qemu.dtb`, см. ниже), дополняет копию карты до степени двойки (модель SD-карты в QEMU принимает только такие размеры) и запускает:
 
 ```bash
-qemu-system-arm -M xilinx-zynq-a9 -m 1024 \
+qemu-system-arm -M xilinx-zynq-a9 -m 512 \
     -kernel zImage -dtb qemu.dtb -initrd initramfs.cpio.gz \
     -append "console=ttyPS0,115200 earlycon" \
     -drive if=sd,format=raw,file=card.img,snapshot=on \
@@ -316,7 +316,7 @@ qemu-system-arm -M xilinx-zynq-a9 -m 1024 \
 mount | grep -E ' / | /mnt/lower '
 ```
 
-**Вход в систему.** В опубликованных образах пароль root заблокирован, поэтому до приглашения `login:` вы дойдёте, но войти не сможете. Для интерактивной работы соберите свой образ с паролем (хеш — `openssl passwd -6`):
+**Вход в систему.** По умолчанию у root пустой пароль (`ROOT_PASSWORD_EMPTY=1`): на приглашение `login:` введите `root`, пароль не спрашивается. По SSH так не войти: sshd в Alpine не принимает пустые пароли. Пароль задаётся на плате командой `passwd`, но в режиме `tmpfs` верхний слой живёт в RAM, и после перезагрузки пароль снова пустой; чтобы он сохранялся, используйте `MODE=persistent`. Сразу собрать образ с паролем (хеш — `openssl passwd -6`):
 
 ```bash
 sudo ROOT_PASSWORD_HASH="$(openssl passwd -6)" MODE=tmpfs \
@@ -326,7 +326,9 @@ sudo ROOT_PASSWORD_HASH="$(openssl passwd -6)" MODE=tmpfs \
 
 Автоматическая проверка (то, что делает CI): `scripts/test-image-qemu.py` загружает образ дважды (с тем же исправленным DTB и сетью `-nic user`) и проверяет overlay, запись в upper-слой и поведение после перезагрузки (в `tmpfs` файл исчезает, в `persistent` сохраняется). Полный вывод консоли каждой загрузки сохраняется в `*.qemu-boot<N>.log` рядом с образом; в CI эти логи публикуются как artifact `qemu-test-logs`.
 
-**Ограничения.** QEMU не запускает U-Boot, поэтому `boot.scr`, `BOOT.BIN`, `u-boot.img` и выбор источника загрузки так не проверить. Не эмулируются и особенности самой S9: NAND, PL, платы хешбордов, реальные тайминги DDR. Эмуляция проверяет ядро, DTB, initramfs, SquashFS/OverlayFS и запуск пользовательского пространства.
+**Загрузка через U-Boot.** `scripts/test-image-qemu.py` подаёт ядро в QEMU напрямую, поэтому отдельно есть `scripts/test-uboot-qemu.py`: он запускает в QEMU сам U-Boot для S9 (тестовая сборка `u-boot-qemu-test.elf`, см. [U-Boot для S9](Antminer-S9-U-Boot.md)) и даёт ему загрузить образ двумя путями: `distro` — штатный distro boot mainline U-Boot находит `boot.scr`; `openwrt` — дословно `bootcmd` из окружения U-Boot OpenWrt-таргета S9 (импорт `uEnv.txt`, `uenvcmd`). Оба доходят до входа root и проверяют, что ядро видит не больше 512 МиБ. QEMU грузит U-Boot proper без SPL и не сообщает режим загрузки с SD, поэтому в тестовой сборке окружение «нигде» (только значения по умолчанию); на плату её не ставить. Две особенности эмуляции: во встроенном окружении S9 нет `bootcmd`, поэтому тест запускает `run distro_bootcmd` сам; после U-Boot (в отличие от прямой подачи ядра) драйвер `cpufreq-dt` в QEMU не может сменить частоту CPU и падает в `BUG()`, поэтому тест передаёт ядру `cpufreq.off=1` через `bootargs_extra`.
+
+**Ограничения.** Не проверить в QEMU: `BOOT.BIN`/SPL, инициализацию DDR, выбор источника загрузки перемычками, сохранение окружения, сам watchdog S9 (модели SWDT в QEMU нет), NAND, PL, реальные тайминги DDR. Эмуляция проверяет U-Boot proper с `boot.scr`/`uEnv.txt`, ядро, DTB, initramfs, SquashFS/OverlayFS и запуск пользовательского пространства.
 
 ## 15. Источники и ссылки
 

@@ -13,7 +13,12 @@ at address 1. Without a fix eth0 cannot be opened, busybox udhcpc then loops on
 boots a copy of the DTB with the PHY moved to address 7 (needs dtc).
 The full console output of every boot is saved next to the image (*.qemu-boot*.log).
 
+QEMU gets 512 MiB like the S9. Besides the overlay layout the test checks the
+board setup of the rootfs: no OpenRC service fails during boot, swclock instead
+of hwclock, the hw-watchdog service, /boot not mounted automatically.
+
 Usage: test-image-qemu.py IMAGE KERNEL DTB INITRAMFS MODE [ROOT_PASSWORD]
+Without ROOT_PASSWORD the image must allow a root login without a password.
 """
 import os
 import re
@@ -57,7 +62,7 @@ boot_no = 0
 class Session:
     def __init__(self):
         cmd = [
-            "qemu-system-arm", "-M", "xilinx-zynq-a9", "-m", "1024",
+            "qemu-system-arm", "-M", "xilinx-zynq-a9", "-m", "512",
             "-kernel", kernel, "-dtb", qemu_dtb, "-initrd", initramfs,
             "-drive", f"if=sd,format=raw,file={tmp_image}",
             "-nic", "user,model=cadence_gem",   # slirp DHCP gives eth0 a lease
@@ -119,13 +124,18 @@ class Session:
         m = self.wait_for(r"login: $|[#$] $", TIMEOUT)
         if not m:
             self.fail("no login prompt or shell within timeout")
+        self.boot_text = self.text()[:m.start()]
         if m.group(0).startswith("login"):
-            if not password:
-                self.fail("login prompt reached (boot OK) but no ROOT_PASSWORD given")
             self.send("root\n")
-            if not self.wait_for(r"[Pp]assword: ?$", 30, m.end()):
-                self.fail("no password prompt")
-            self.send(password + "\n")
+            r = self.wait_for(r"[Pp]assword: ?$|[#$] $", 30, m.end())
+            if not r:
+                self.fail("neither a password prompt nor a shell after 'root'")
+            if r.group(0).lower().startswith("password"):
+                if not password:
+                    self.fail("password asked, but the image should have an empty root password")
+                self.send(password + "\n")
+            elif password:
+                self.fail("logged in without the password that was set")
         time.sleep(2)
         self.pump(1)
 
@@ -165,9 +175,23 @@ def check(name, passed):
     print(("PASS " if passed else "FAIL ") + name)
 
 
-# --- boot 1: layout and writes
+# --- boot 1: layout, board setup and writes
 s = Session()
 s.login()
+check("no OpenRC service failed during boot", "[ !! ]" not in s.boot_text)
+check("swclock in the boot runlevel, hwclock not", "SWCLOCK_ONLY" in s.run(
+    "rc-update show boot | grep -q swclock && ! rc-update show | grep -q hwclock "
+    "&& echo SWCLOCK_ONLY"))
+check("hw-watchdog in the boot runlevel and started", "WDT_OK" in s.run(
+    "rc-update show boot | grep -q hw-watchdog && rc-service hw-watchdog status "
+    "| grep -q started && echo WDT_OK"))
+wdt = s.run("if [ -c /dev/watchdog ]; then pidof watchdog || echo NOT_RUNNING; "
+            "else echo NO_DEVICE; fi")
+check("watchdog fed if the device exists (" + wdt + ")", "NOT_RUNNING" not in wdt)
+check("/boot is not mounted automatically", "NOBOOT" in s.run(
+    "grep -q ' /boot ' /proc/mounts || echo NOBOOT"))
+mem = s.run("awk '/MemTotal/ {print $2}' /proc/meminfo")
+check(f"kernel sees at most 512 MiB (MemTotal {mem} kB)", mem.isdigit() and int(mem) <= 524288)
 root = s.run("grep ' / ' /proc/mounts")
 lower = s.run("grep ' /mnt/lower ' /proc/mounts")
 upper = s.run("grep ' /mnt/upper ' /proc/mounts")

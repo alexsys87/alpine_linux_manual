@@ -6,6 +6,7 @@
 #   sudo apt-get install build-essential bison flex libssl-dev libgnutls28-dev \
 #       python3 python3-dev python3-setuptools swig device-tree-compiler \
 #       gcc-arm-linux-gnueabihf bc
+# Options: UBOOT_TAG, WORKDIR, OUT, QEMU_TEST_ELF=1 (see the end of the script)
 set -eu
 
 UBOOT_TAG=${UBOOT_TAG:-v2026.10}
@@ -36,3 +37,15 @@ make -j"$(nproc)"
 cp spl/boot.bin "$OUT/BOOT.BIN"
 cp u-boot.img "$OUT/u-boot.img"
 echo ">>> Done: $OUT/BOOT.BIN and $OUT/u-boot.img (put both on the FAT partition)"
+
+# QEMU_TEST_ELF=1: also build u-boot-qemu-test.elf for scripts/test-uboot-qemu.py.
+# QEMU's xilinx-zynq-a9 reports no SD/NAND boot mode, so env_init() finds no
+# environment location and U-Boot stops; the test build adds ENV_IS_NOWHERE
+# (default environment). Not for the board: it never saves its environment.
+if [ "${QEMU_TEST_ELF:-0}" = 1 ]; then
+    scripts/config --enable ENV_IS_NOWHERE
+    make olddefconfig
+    make -j"$(nproc)" u-boot.elf
+    cp u-boot.elf "$OUT/u-boot-qemu-test.elf"
+    echo ">>> QEMU test build: $OUT/u-boot-qemu-test.elf"
+fi
