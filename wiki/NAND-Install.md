@@ -157,7 +157,7 @@ mkimage -A arm -T firmware -C none -n bitstream -d design.bin fpga.img
 flash_erase /dev/mtd4 0 0 && nandwrite -p /dev/mtd4 fpga.img
 ```
 
-Без сжатия образ занимает ~2 МиБ. `boot-nand.scr` загружает его командой `fpga loadmk 0 0x2000000` перед ядром.
+Без сжатия образ занимает ~2 МиБ. `boot-nand.scr` загружает его командой `fpga loadmk 0 0x2000000` перед ядром. При загрузке с SD-карты битстрим берётся из файла `system.bit` на FAT-разделе ([SquashFS + OverlayFS](SquashFS-OverlayFS.md)).
 
 ## Шаг 6. Загрузка из NAND
 

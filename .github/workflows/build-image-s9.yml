@@ -85,7 +85,7 @@ jobs:
             sh scripts/build-image-antminer-s9.sh
           sudo python3 scripts/test-uboot-qemu.py artifacts/uboot/spl-qemu-test.bin \
             test/uboot/alpine-zynq-s9-tmpfs.img spl
-          for scenario in autoboot distro nand; do
+          for scenario in autoboot bitstream distro nand; do
             sudo python3 scripts/test-uboot-qemu.py artifacts/uboot/u-boot-qemu-test.elf \
               test/uboot/alpine-zynq-s9-tmpfs.img "$scenario"
           done

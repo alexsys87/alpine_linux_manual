@@ -29,6 +29,14 @@ image whose fit.itb carries a DTB with the PHY moved there (make-fit-antminer-s9
 as the CI workflow does), or eth0 never comes up and the Alpine boot stalls in
 udhcpc.
 
+  bitstream  a synthetic system.bit (a .bit header for the 7z010 and a small
+           body) is copied onto the card's FAT partition: autoboot must run
+           boot.scr's bitstream branch (find and read system.bit, fpga loadb,
+           report the result) and then start the kernel whatever the PL load
+           gives. QEMU's Zynq has no PL (U-Boot registers no FPGA device there,
+           "Invalid device number 0"), so the load itself is not checked; on
+           the board "boot.scr: system.bit loaded into the PL" says it worked.
+           autoboot (no system.bit) checks that the branch is skipped
   spl      the board's SPL from the QEMU test build (spl-qemu-test.bin, see
            build-uboot-antminer-s9.sh) instead of U-Boot proper: SPL must start
            (driver model with the NAND driver bound), load u-boot.img from the
@@ -63,6 +71,32 @@ while padded < size:
 card = image + ".uboot-test"
 subprocess.run(["cp", "--sparse=always", image, card], check=True)
 os.truncate(card, padded)
+
+
+def fake_bit():
+    """A Xilinx .bit file: the header U-Boot's fpga loadb parses (9-byte magic,
+    fields a-d, then e with the data length) and a short body with the sync
+    word; not a real configuration."""
+    def field(tag, text):
+        b = text.encode() + b"\0"
+        return tag + len(b).to_bytes(2, "big") + b
+    body = (b"\xff" * 32 + bytes.fromhex("000000bb11220044ffffffffaa995566")
+            + b"\x20\x00\x00\x00" * 64)
+    return (bytes.fromhex("0009" "0ff00ff00ff00ff000" "0001")
+            + field(b"a", "qemu_test;UserID=0XFFFFFFFF")
+            + field(b"b", "7z010clg400")
+            + field(b"c", "2026/12/06")
+            + field(b"d", "23:40:00")
+            + b"e" + len(body).to_bytes(4, "big") + body)
+
+
+if scenario == "bitstream":
+    bit = card + ".system.bit"
+    with open(bit, "wb") as f:
+        f.write(fake_bit())
+    # FAT partition at 4 MiB (build-image-antminer-s9.sh)
+    subprocess.run(["mcopy", "-o", "-i", f"{card}@@4M", bit, "::system.bit"], check=True)
+    os.unlink(bit)
 
 if scenario == "spl":
     # Raw SPL image with its DTB, at 0x0 (OCM) as the BootROM would put it.
@@ -144,11 +178,28 @@ m = wait_for(r"Hit any key to stop autoboot", 60)
 if not m:
     finish(False, "no autoboot countdown (default environment without bootcmd?)")
 
+if scenario == "bitstream":
+    m = wait_for(r"(?m)^(Starting kernel|boot\.scr: loading or booting)", 180, m.end())
+    if not m or m.group(1) != "Starting kernel":
+        finish(False, "boot.scr did not start the kernel after the bitstream step")
+    t = text()
+    size = len(fake_bit())
+    for need in ("boot.scr: loading the bitstream system.bit", f"{size} bytes read"):
+        if need not in t:
+            finish(False, f"U-Boot output lacks: {need}")
+    res = ("loaded into the PL" if "system.bit loaded into the PL" in t
+           else "load failed, as expected without a PL" if "loading system.bit failed" in t
+           else "no result line")
+    finish(res != "no result line",
+           f"boot.scr found and read system.bit, fpga loadb ran ({res}), kernel started")
+
 if scenario == "autoboot":
     m = wait_for(r"(?m)^(Starting kernel|boot\.scr: loading or booting)",
                  120, m.end())
     if not m or m.group(1) != "Starting kernel":
         finish(False, "autoboot did not start the kernel")
+    if "loading the bitstream" in text():
+        finish(False, "boot.scr tried to load a bitstream without system.bit on the card")
     ok = "Booting Alpine" in text()
     finish(ok, "autoboot ran boot.scr and started the kernel" if ok
            else "kernel started, but not by boot.scr")
