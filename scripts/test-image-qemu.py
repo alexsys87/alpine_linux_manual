@@ -194,6 +194,16 @@ wdt = s.run("if [ -c /dev/watchdog ]; then pidof watchdog || echo NOT_RUNNING; "
 check("watchdog fed if the device exists (" + wdt + ")", "NOT_RUNNING" not in wdt)
 check("/boot is not mounted automatically", "NOBOOT" in s.run(
     "grep -q ' /boot ' /proc/mounts || echo NOBOOT"))
+check("no unknown sysctl keys during boot", "unknown key" not in s.boot_text)
+rel = s.run("uname -r")
+check(f"kernel release without a -dirty/+ suffix ({rel})",
+      rel != "" and "dirty" not in rel and not rel.endswith("+"))
+# The S9 NAND is shared with OpenWrt: the DTB must select on-die ECC (and
+# with it the BBT format OpenWrt uses). QEMU has no NAND, so only the DT is
+# checked here.
+ecc = s.run("cat $(find /proc/device-tree -path '*nand@0/nand-ecc-mode' | head -1) "
+            "2>/dev/null | tr -d '\\0'; echo")
+check(f"NAND node uses on-die ECC ({ecc})", ecc == "on-die")
 mem = s.run("awk '/MemTotal/ {print $2}' /proc/meminfo")
 check(f"kernel sees at most 512 MiB (MemTotal {mem} kB)", mem.isdigit() and int(mem) <= 524288)
 root = s.run("grep ' / ' /proc/mounts")

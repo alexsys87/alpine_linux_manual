@@ -4,7 +4,12 @@
 
 ## Поддержка в mainline
 
-В отличие от U-Boot, **в mainline Linux платы Antminer S9 нет** (проверено по дереву `torvalds/linux` на 16 ноября 2026 г.: в `arch/arm/boot/dts` нет файлов Bitmain/Antminer). Поэтому в репозитории лежит DTS `kernel/antminer-s9/zynq-antminer-s9.dts` — копия `bitmain-antminer-s9.dts` из mainline U-Boot без свойств, нужных только загрузчику (`bootph-all`). Остальное (UART1, GEM0 с PHY по адресу 1, SDHCI0, NAND, watchdog) берётся оттуда без изменений.
+В отличие от U-Boot, **в mainline Linux платы Antminer S9 нет** (проверено по дереву `torvalds/linux` на 16 ноября 2026 г.: в `arch/arm/boot/dts` нет файлов Bitmain/Antminer). Поэтому в репозитории лежит DTS `kernel/antminer-s9/zynq-antminer-s9.dts` — копия `bitmain-antminer-s9.dts` из mainline U-Boot без свойств, нужных только загрузчику (`bootph-all`). Остальное (UART1, GEM0 с PHY по адресу 1, SDHCI0, watchdog) берётся оттуда без изменений. Отличия от DTS U-Boot:
+
+- `memory@0` — 512 МиБ вместо 1 ГиБ.
+- NAND — как в OpenWrt-таргете S9 (`alexsys87/Antminer_S9_OpenWRT_23.05`, `zynq-s9.dts`): `nand-ecc-mode = "on-die"`, `nand-on-flash-bbt`, тайминги и те же шесть разделов (`boot`, `uboot`, `fpga`, `uboot_env`, `kernel`, `rootfs`). Без `on-die` драйвер pl35x берёт свой 1-битный ECC (`ECC used ... (1b/512B) is too weak ... (4b/512B)`) с другой раскладкой OOB и другой формат таблицы плохих блоков: на плате ядро 6.6 не нашло таблицу OpenWrt (`Bad block table not found`), просканировало чип и записало свою в те же последние блоки (`Bad block table written to 0x00000ffe0000`), а ядро OpenWrt при следующем запуске сделало бы наоборот. Данные, записанные одной системой, второй были бы нечитаемы.
+
+Если на плате уже загружалось ядро 6.6 со старым DTS: загрузите OpenWrt из NAND и проверьте `dmesg | grep -i "bad block"`. Ядро OpenWrt не найдёт свою таблицу, просканирует чип по заводским меткам и запишет таблицу заново; это штатно. Потеряются только блоки, которые испортились при эксплуатации и были отмечены лишь в таблице (у свежего NAND их обычно нет).
 
 ## Что проверено
 
@@ -13,7 +18,7 @@
 | Сборка `v6.6.155` (тег из `gregkh/linux`) с `multi_v7_defconfig` + фрагмент конфигурации | собирается: `zImage`, `devicetree.dtb`, модули |
 | Расположение DTS в `v6.6.155` | `arch/arm/boot/dts/xilinx/` (как указано в wiki) |
 | Запуск в QEMU (`xilinx-zynq-a9`) с этим DTB | ядро стартует, `Machine model: Bitmain Antminer S9 Board`, консоль `ttyPS0`, `macb` (GEM) и SDHCI находятся; паника на монтировании корня — ожидаемо, rootfs не подключалась |
-| Запуск на самой плате S9 | **не проверялось** |
+| Запуск на самой плате S9 | **проверено** (2026-12-06, управляющая плата S9, Micron MT29F2G08ABAEAWP): образ `alpine-zynq-s9-persistent.img` из CI целиком, без замены файлов — mainline SPL 2026.10 (`Trying to boot from MMC1`) → U-Boot 2026.10 (`DRAM: 512 MiB`, автозагрузка, distro boot нашёл `boot.scr`) → ядро 6.6.155 (видит 512 МиБ, `cpufreq` 666 МГц без ошибок) → SquashFS + OverlayFS (ext4 на `mmcblk0p3`) → OpenRC → вход root без пароля на `ttyPS0`. Найденные при этом недочёты (NAND, `sysctl`, суффикс `-dirty`) исправлены после этого запуска |
 
 ## Сборка
 

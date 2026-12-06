@@ -371,7 +371,7 @@ sudo ROOT_PASSWORD_HASH="$(openssl passwd -6)" MODE=tmpfs \
 | Загрузка в QEMU (`xilinx-zynq-a9`, ядро и initramfs подаются напрямую, образ — как SD-карта) на тестовом ARM-rootfs (статический BusyBox) | `/` — overlay (`lowerdir=/mnt/lower`), нижний слой — read-only squashfs, запись попадает в upper; tmpfs: файл исчезает после перезагрузки, persistent: сохраняется |
 | Загрузка полного Alpine rootfs из CI | см. результат workflow `build-image-s9.yml` |
 | `boot.scr` и `uEnv.txt` через U-Boot в QEMU (`test-uboot-qemu.py`, ядро 6.6.155 из `build-kernel-antminer-s9.sh`, U-Boot v2026.10, тестовый rootfs на статическом BusyBox) | оба пути (`distro` и `openwrt`) загружают ядро через `bootz` с DTB и initrd, доходят до входа root без пароля, ядро видит 512 МиБ (`MemTotal` 477120 kB). Контрольный прогон со **старым** `boot.scr` (с `${fdt_addr_r}`/`${ramdisk_addr_r}`) воспроизводит ошибку: `FDT and ATAGS support not compiled in`, U-Boot перезагружается |
-| Запуск на плате S9 | **не проверялось** |
+| Запуск на плате S9 | **проверено** (2026-12-06, управляющая плата S9, Micron MT29F2G08ABAEAWP): образ `alpine-zynq-s9-persistent.img` из CI целиком, без замены файлов — mainline SPL 2026.10 (`Trying to boot from MMC1`) → U-Boot 2026.10 (`DRAM: 512 MiB`, автозагрузка, distro boot нашёл `boot.scr`) → ядро 6.6.155 (видит 512 МиБ, `cpufreq` 666 МГц без ошибок) → SquashFS + OverlayFS (ext4 на `mmcblk0p3`) → OpenRC → вход root без пароля на `ttyPS0`. Найденные при этом недочёты (NAND, `sysctl`, суффикс `-dirty`) исправлены после этого запуска |
 
 Замечания по результатам проверки: образ для QEMU приходится дополнять до степени двойки (тестовый скрипт делает это сам на временной копии); `sync` перед отключением питания обязателен даже в persistent-режиме.
 

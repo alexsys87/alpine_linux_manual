@@ -12,7 +12,7 @@
 |---|---|
 | Сборка по wiki на `v2026.04` (`xilinx_zynq_virt_defconfig`, `DEVICE_TREE=zynq-zybo-z7`) | собирается, получены `spl/boot.bin`, `u-boot.img`, `u-boot.elf` |
 | Сборка для S9 на `v2026.10` (`bitmain_antminer_s9_defconfig`) | собирается, получены `spl/boot.bin` (→ `BOOT.BIN`) и `u-boot.img`; то же в GitHub Actions |
-| Запуск на самой плате S9 | **не проверялось** |
+| Запуск на самой плате S9 | **проверено** (2026-12-06, управляющая плата S9, Micron MT29F2G08ABAEAWP): образ `alpine-zynq-s9-persistent.img` из CI целиком, без замены файлов — mainline SPL 2026.10 (`Trying to boot from MMC1`) → U-Boot 2026.10 (`DRAM: 512 MiB`, автозагрузка, distro boot нашёл `boot.scr`) → ядро 6.6.155 (видит 512 МиБ, `cpufreq` 666 МГц без ошибок) → SquashFS + OverlayFS (ext4 на `mmcblk0p3`) → OpenRC → вход root без пароля на `ttyPS0`. Найденные при этом недочёты (NAND, `sysctl`, суффикс `-dirty`) исправлены после этого запуска |
 
 ## Сборка
 
@@ -47,7 +47,7 @@ sh scripts/build-uboot-antminer-s9.sh
 
 ## Свой `BOOT.BIN` + U-Boot из репозитория
 
-`u-boot.img` этой сборки — legacy-образ с адресом загрузки и входа `0x04000000`, его загружает и SPL из `verified-boot.bin` OpenWrt-таргета (`U-Boot SPL 2016.03`, читает `u-boot.img` с FAT). Положите в `UBOOT_DIR` для `build-image-antminer-s9.sh` свой `BOOT.BIN` и `u-boot.img` отсюда, **без** `uboot_env.bin`: этот U-Boot хранит окружение в `uboot.env` и файл OpenWrt не читает. Связка SPL 2016.03 + U-Boot 2026.10 на плате не проверялась.
+`u-boot.img` этой сборки — legacy-образ с адресом загрузки и входа `0x04000000`, его загружает и SPL из `verified-boot.bin` OpenWrt-таргета (`U-Boot SPL 2016.03`, читает `u-boot.img` с FAT). Положите в `UBOOT_DIR` для `build-image-antminer-s9.sh` свой `BOOT.BIN` и `u-boot.img` отсюда, **без** `uboot_env.bin`: этот U-Boot хранит окружение в `uboot.env` и файл OpenWrt не читает. Связка SPL 2016.03 + U-Boot 2026.10 на плате не проверялась; mainline SPL из этого репозитория на плате работает (см. «Что проверено»).
 
 Особенности штатного конфига: окружение хранится в FAT и NAND (`CONFIG_ENV_IS_IN_FAT`, `CONFIG_ENV_IS_IN_NAND`), консоль — UART1, Ethernet — GEM0 с PHY по адресу 1, поддержка NAND включена. **Не затирайте штатный NAND**, пока не убедились, что загрузка с SD работает.
 
