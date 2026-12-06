@@ -10,7 +10,7 @@
 
 | MTD | Раздел | Смещение | Размер | Содержимое |
 |---|---|---|---|---|
-| mtd0 | `boot` | `0x0` | 1 МиБ | `BOOT.BIN` (SPL, ~118 КиБ): его читает BootROM из первого блока |
+| mtd0 | `boot` | `0x0` | 1 МиБ | `BOOT.BIN` (SPL, ~119 КиБ): его читает BootROM из первого блока |
 | mtd1 | `u-boot` | `0x100000` | 2 МиБ | `u-boot.img` (~720 КиБ), его загружает SPL (`CONFIG_SYS_NAND_U_BOOT_OFFS`) |
 | mtd2 | `env` | `0x300000` | 512 КиБ | окружение U-Boot: одна копия 128 КиБ (`CONFIG_ENV_OFFSET`); 4 блока, чтобы был запас на плохие (`CONFIG_ENV_RANGE`) |
 | mtd3 | `script` | `0x380000` | 512 КиБ | `boot-nand.scr`; distro boot читает его отсюда (`script_offset_f`, из `CONFIG_BOOT_SCRIPT_OFFSET`) |
@@ -168,7 +168,8 @@ VFS: Mounted root (ubifs filesystem) ...
 
 | Что | Результат |
 |---|---|
-| Сборка U-Boot v2026.10 с патчами (`scripts/build-uboot-antminer-s9.sh`) | SPL с драйвером NAND: `spl/boot.bin` 120 580 байт, меньше блока NAND (скрипт это проверяет). В DT SPL есть `memory-controller@e000e000` и `nand-controller@0,0`. В окружении по умолчанию: `script_offset_f=0x380000`, `script_size_f=0x40000` |
+| Сборка U-Boot v2026.10 с патчами (`scripts/build-uboot-antminer-s9.sh`) | SPL с драйвером NAND: `spl/boot.bin` 121 300 байт, меньше блока NAND (скрипт это проверяет). В DT SPL есть `memory-controller@e000e000` и `nand-controller@0,0`. В окружении по умолчанию: `script_offset_f=0x380000`, `script_size_f=0x40000` |
+| `scripts/test-uboot-qemu.py`, сценарий `spl` | SPL стартует, загружает `u-boot.img` с SD-карты и запускает его (первая версия патча, упавшая на плате с `### ERROR ### Please RESET the board ###`, на этом тесте падает так же) |
 | `scripts/test-uboot-qemu.py`, сценарий `nand` (QEMU без NAND) | окружение по умолчанию и `bootcmd_nand`, команда `fpga loadmk`, `boot-nand.scr` — корректный образ скрипта; `fit.itb` загружается через `bootm` с `0x6000000`, OpenRC стартует |
 | `scripts/test-image-qemu.py` | в DTB on-die ECC и разделы из таблицы выше |
 | Сборка `fit.itb` | `zImage` (gzip) + DTB, `kernel_noload`, размер проверяется при сборке |

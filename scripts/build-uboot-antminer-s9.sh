@@ -56,7 +56,7 @@ make bitmain_antminer_s9_defconfig
 scripts/config --enable USE_BOOTCOMMAND --set-str BOOTCOMMAND "run distro_bootcmd"
 make olddefconfig
 # The options the patches add must survive olddefconfig.
-for opt in 'CONFIG_BOOTCOMMAND="run distro_bootcmd"' CONFIG_SPL_NAND_SUPPORT=y \
+for opt in 'CONFIG_BOOTCOMMAND="run distro_bootcmd"' CONFIG_SPL_NAND_SUPPORT=y CONFIG_SPL_MTD=y \
            CONFIG_SYS_NAND_U_BOOT_OFFS=0x100000 CONFIG_ENV_OFFSET=0x300000 \
            CONFIG_ENV_RANGE=0x80000 CONFIG_BOOT_SCRIPT_OFFSET=0x380000; do
     grep -qx "$opt" .config || { echo "Missing in .config: $opt" >&2; exit 1; }
@@ -76,11 +76,24 @@ cp u-boot.img "$OUT/u-boot.img"
 echo ">>> Done: $OUT/BOOT.BIN ($SPL_SIZE bytes) and $OUT/u-boot.img" \
      "(on the FAT partition of the SD card, or in NAND: wiki/NAND-Install.md)"
 
-# QEMU_TEST_ELF=1: also build u-boot-qemu-test.elf for scripts/test-uboot-qemu.py.
-# QEMU's xilinx-zynq-a9 reports no SD/NAND boot mode, so env_init() finds no
-# environment location and U-Boot stops; the test build adds ENV_IS_NOWHERE
-# (default environment). Not for the board: it never saves its environment.
+# QEMU_TEST_ELF=1: also build the QEMU test files for scripts/test-uboot-qemu.py
+# (none of them for the board):
+# - u-boot-qemu-test.elf: QEMU's xilinx-zynq-a9 reports no SD/NAND boot mode,
+#   so env_init() finds no environment location and U-Boot stops; this build
+#   adds ENV_IS_NOWHERE (default environment) and never saves its environment.
+# - spl-qemu-test.bin: the board's SPL (same config and patches) with
+#   uboot/antminer-s9/qemu-test/spl-qemu.patch on top: no ps7_init (QEMU has
+#   no DDR controller model) and SD boot whatever the boot mode register says.
+#   It checks that SPL starts (driver model with the NAND driver bound) and
+#   loads u-boot.img from the SD card. The patch is reverted afterwards.
 if [ "${QEMU_TEST_ELF:-0}" = 1 ]; then
+    QEMU_PATCH="$BOARD_DIR/qemu-test/spl-qemu.patch"
+    git apply "$QEMU_PATCH"
+    make -j"$(nproc)" spl/u-boot-spl-dtb.bin
+    cp spl/u-boot-spl-dtb.bin "$OUT/spl-qemu-test.bin"
+    git apply -R "$QEMU_PATCH"
+    echo ">>> QEMU test build: $OUT/spl-qemu-test.bin"
+
     scripts/config --enable ENV_IS_NOWHERE
     make olddefconfig
     make -j"$(nproc)" u-boot.elf

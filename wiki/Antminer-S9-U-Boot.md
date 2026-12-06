@@ -12,10 +12,10 @@
 
 | Патч | Что делает |
 |---|---|
-| `0001-mtd-rawnand-zynq-load-U-Boot-from-NAND-in-SPL.patch` | Драйвер `zynq_nand` (тот же, что в U-Boot, с on-die ECC для этого Micron) собирается и в SPL. В этом режиме он даёт `nand_spl_load_image()` для `common/spl/spl_nand.c`: в режиме загрузки NAND SPL читает `u-boot.img` из NAND, обходя плохие блоки по меткам. Таблицу плохих блоков SPL не читает и не пишет (`NAND_SKIP_BBTSCAN`) |
+| `0001-mtd-rawnand-zynq-load-U-Boot-from-NAND-in-SPL.patch` | Драйвер `zynq_nand` (тот же, что в U-Boot, с on-die ECC для этого Micron) собирается и в SPL. В этом режиме он даёт `nand_spl_load_image()` для `common/spl/spl_nand.c`: в режиме загрузки NAND SPL читает `u-boot.img` из NAND, обходя плохие блоки по меткам. Таблицу плохих блоков SPL не читает и не пишет (`NAND_SKIP_BBTSCAN`). Патч включает и `SPL_MTD`: без класса устройств MTD в SPL драйвер не привязывается, и вся модель драйверов SPL не поднимается (`dm_init_and_scan() returned error -96`). Тогда SPL ещё до своего баннера выводит `### ERROR ### Please RESET the board ###` — так было на плате с первой версией патча |
 | `0002-arm-zynq-antminer_s9-boot-from-NAND.patch` | Узлы `smcc` и `nfc0` в DT для SPL (`bitmain-antminer-s9-u-boot.dtsi`), `CONFIG_SPL_NAND_SUPPORT`, `u-boot.img` по `0x100000`, окружение по `0x300000` с запасом на плохие блоки (`CONFIG_ENV_RANGE=0x80000`). Для distro boot — скрипт загрузки в NAND по `0x380000`. Смещение задаётся через `CONFIG_BOOT_SCRIPT_OFFSET`: `board_late_init_xilinx()` при каждом запуске записывает его в `script_offset_f` поверх окружения, а по умолчанию для Zynq там `0xfc0000`. Размер (`script_size_f=0x40000`) берётся из окружения по умолчанию. Раскладка NAND — в комментарии `include/configs/bitmain_antminer_s9.h` |
 
-С патчами SPL вырос с ~59 до ~118 КиБ: он должен помещаться в первый блок NAND (128 КиБ), и скрипт сборки это проверяет. Загрузка с SD-карты от патчей не меняется, `BOOT.BIN` и `u-boot.img` одни и те же для SD и NAND. Установка в NAND описана в [Установке Alpine в NAND](NAND-Install.md).
+С патчами SPL вырос с ~59 до ~119 КиБ: он должен помещаться в первый блок NAND (128 КиБ), и скрипт сборки это проверяет. Загрузка с SD-карты от патчей не меняется, `BOOT.BIN` и `u-boot.img` одни и те же для SD и NAND. Установка в NAND описана в [Установке Alpine в NAND](NAND-Install.md).
 
 ## Что проверено
 
@@ -23,7 +23,8 @@
 |---|---|
 | Сборка по wiki на `v2026.04` (`xilinx_zynq_virt_defconfig`, `DEVICE_TREE=zynq-zybo-z7`) | собирается, получены `spl/boot.bin`, `u-boot.img`, `u-boot.elf` |
 | Сборка для S9 на `v2026.10` (`bitmain_antminer_s9_defconfig`) | собирается, получены `spl/boot.bin` (→ `BOOT.BIN`) и `u-boot.img`; то же в GitHub Actions |
-| Сборка с патчами для NAND | собирается. `spl/boot.bin` — 120 580 байт. В SPL есть драйвер NAND и узлы контроллера в DT. В окружении по умолчанию есть место скрипта загрузки (проверяется в QEMU, сценарий `nand`) |
+| Сборка с патчами для NAND | собирается. `spl/boot.bin` — 121 300 байт. В SPL есть драйвер NAND и узлы контроллера в DT. В окружении по умолчанию есть место скрипта загрузки (проверяется в QEMU, сценарий `nand`) |
+| SPL в QEMU (`spl-qemu-test.bin`, сценарий `spl` в `scripts/test-uboot-qemu.py`) | SPL с патчами стартует, загружает `u-boot.img` с SD-карты и запускает его. Тест повторяет ошибку первой версии патча, а с исправлением (`SPL_MTD`) проходит. Если тестовой сборке подставить режим NAND, SPL доходит до `Trying to boot from NAND`; дальше в QEMU нет NAND (`Unable detect NAND based on MIO settings`) |
 | Загрузка из NAND на плате | **ещё не проверялась** |
 | Запуск на самой плате S9 | **проверено** (2026-12-06, управляющая плата S9, Micron MT29F2G08ABAEAWP): образ `alpine-zynq-s9-persistent.img` из CI целиком, без замены файлов — mainline SPL 2026.10 (`Trying to boot from MMC1`) → U-Boot 2026.10 (`DRAM: 512 MiB`, автозагрузка, distro boot нашёл `boot.scr`) → ядро 6.6.155 (видит 512 МиБ, `cpufreq` 666 МГц без ошибок) → SquashFS + OverlayFS (ext4 на `mmcblk0p3`) → OpenRC → вход root без пароля на `ttyPS0`. Найденные при этом недочёты (NAND, `sysctl`, суффикс `-dirty`) исправлены после этого запуска |
 
@@ -46,7 +47,7 @@ sh scripts/build-uboot-antminer-s9.sh
 
 ## Тестовая сборка для QEMU
 
-`QEMU_TEST_ELF=1 sh scripts/build-uboot-antminer-s9.sh` дополнительно собирает `u-boot-qemu-test.elf` — тот же U-Boot с `CONFIG_ENV_IS_NOWHERE=y`. Он нужен только `scripts/test-uboot-qemu.py`: QEMU запускает U-Boot proper без SPL и не сообщает режим загрузки с SD, из-за чего штатная сборка останавливается на `initcall env_init() failed`. На плату эту сборку не ставить: она не сохраняет окружение. В CI она собирается всегда и лежит в artifact `uboot-antminer-s9`.
+`QEMU_TEST_ELF=1 sh scripts/build-uboot-antminer-s9.sh` дополнительно собирает `spl-qemu-test.bin` — SPL платы с патчем `uboot/antminer-s9/qemu-test/spl-qemu.patch`: без `ps7_init` (у QEMU нет модели контроллера DDR) и с загрузкой с SD при любом режиме загрузки. По нему сценарий `spl` проверяет, что SPL стартует и загружает `u-boot.img`. Ещё собирается `u-boot-qemu-test.elf` — тот же U-Boot с `CONFIG_ENV_IS_NOWHERE=y`. Он нужен только `scripts/test-uboot-qemu.py`: QEMU запускает U-Boot proper без SPL и не сообщает режим загрузки с SD, из-за чего штатная сборка останавливается на `initcall env_init() failed`. На плату эту сборку не ставить: она не сохраняет окружение. В CI она собирается всегда и лежит в artifact `uboot-antminer-s9`.
 
 ## Автозагрузка (`bootcmd`)
 

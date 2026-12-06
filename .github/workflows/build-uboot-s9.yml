@@ -32,3 +32,4 @@ jobs:
             uboot-build/out/BOOT.BIN
             uboot-build/out/u-boot.img
             uboot-build/out/u-boot-qemu-test.elf
+            uboot-build/out/spl-qemu-test.bin

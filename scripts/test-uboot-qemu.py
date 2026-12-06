@@ -28,6 +28,13 @@ QEMU's GEM answers MDIO only at PHY address 7 (see test-image-qemu.py): boot an
 image whose devicetree.dtb has the PHY moved there, or eth0 never comes up and
 the Alpine boot stalls in udhcpc.
 
+  spl      the board's SPL from the QEMU test build (spl-qemu-test.bin, see
+           build-uboot-antminer-s9.sh) instead of U-Boot proper: SPL must start
+           (driver model with the NAND driver bound), load u-boot.img from the
+           SD card and start it; UBOOT_ELF is spl-qemu-test.bin here. U-Boot
+           proper from the card then stops at env_init (no boot mode in QEMU),
+           so the test ends once it starts
+
 Usage: test-uboot-qemu.py UBOOT_ELF IMAGE SCENARIO [ROOT_PASSWORD]
 Without ROOT_PASSWORD the image must allow a root login without a password.
 The console log is saved as IMAGE.uboot-<scenario>.log.
@@ -56,8 +63,13 @@ card = image + ".uboot-test"
 subprocess.run(["cp", "--sparse=always", image, card], check=True)
 os.truncate(card, padded)
 
+if scenario == "spl":
+    # Raw SPL image with its DTB, at 0x0 (OCM) as the BootROM would put it.
+    load = ["-device", f"loader,file={uboot},addr=0x0,force-raw=on,cpu-num=0"]
+else:
+    load = ["-kernel", uboot]
 proc = subprocess.Popen(
-    ["qemu-system-arm", "-M", "xilinx-zynq-a9", "-m", "512", "-kernel", uboot,
+    ["qemu-system-arm", "-M", "xilinx-zynq-a9", "-m", "512", *load,
      "-drive", f"if=sd,format=raw,file={card}",
      "-nic", "user,model=cadence_gem",
      "-display", "none", "-monitor", "none",
@@ -114,6 +126,18 @@ def finish(ok, msg):
     print(("PASS " if ok else "FAIL ") + f"U-Boot {scenario}: {msg} (log: {log_path})")
     sys.exit(0 if ok else 1)
 
+
+if scenario == "spl":
+    m = wait_for(r"(?m)^(Trying to boot from MMC1|.*ERROR.*|.*[Ff]ail.*|Missing DTB)\r?$", 60)
+    if not m or not m.group(1).startswith("Trying to boot from MMC1"):
+        finish(False, "SPL did not start or did not try the SD card")
+    if "U-Boot SPL" not in text():
+        finish(False, "no SPL banner")
+    # U-Boot proper announces itself on the debug UART, like SPL did.
+    m2 = wait_for(r"<debug_uart>", 60, m.end())
+    if not m2:
+        finish(False, "SPL did not start U-Boot proper from the SD card")
+    finish(True, "SPL started, loaded u-boot.img from the SD card and started it")
 
 m = wait_for(r"Hit any key to stop autoboot", 60)
 if not m:
