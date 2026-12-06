@@ -288,18 +288,29 @@ mount --bind /mnt/data/var-lib-myapp /var/lib/myapp
 |---|---|
 | `ROOTFS_TAR` — `alpine-zynq-rootfs.tar.gz` | [скрипт rootfs](Build-Script.md); в нём должен быть пакет `busybox-static` (он добавлен в список пакетов скрипта) |
 | `KERNEL_DIR` — `zImage`, `devicetree.dtb`, `modules.tar.gz` | [ядро для S9](Antminer-S9-Kernel.md) |
-| `UBOOT_DIR` — `BOOT.BIN`, `u-boot.img` | [U-Boot для S9](Antminer-S9-U-Boot.md) |
+| `UBOOT_DIR` — `BOOT.BIN`, `u-boot.img`, необязательно `uboot_env.bin` | [U-Boot для S9](Antminer-S9-U-Boot.md) или загрузчик из OpenWrt-таргета S9 (см. ниже) |
 
 ```bash
 sudo apt-get install -y squashfs-tools cpio gzip u-boot-tools mtools dosfstools e2fsprogs fdisk
 sudo MODE=tmpfs ROOTFS_TAR=... KERNEL_DIR=... UBOOT_DIR=... sh scripts/build-image-antminer-s9.sh
 ```
 
-`MODE=tmpfs` (по умолчанию) — вариант A, `MODE=persistent` — вариант B с третьим ext4-разделом. Дополнительно: `BOOT_SIZE_MIB` (64), `DATA_SIZE_MIB` (128), `OUT`, `CONSOLE`, `ROOT_PASSWORD_HASH` (хеш по `openssl passwd -6`; без него root остаётся заблокированным). Скрипт делает всё без loop-устройств (отдельные файлы разделов собираются через `mkfs.vfat`/`mcopy`/`mke2fs` и записываются в образ через `dd`), но запускается от root, чтобы сохранить владельцев файлов rootfs. Результат — `alpine-zynq-s9-<режим>.img`: запишите его на SD-карту целиком (`dd` или balenaEtcher).
+`MODE=tmpfs` (по умолчанию) — вариант A, `MODE=persistent` — вариант B с третьим ext4-разделом. Дополнительно: `BOOT_SIZE_MIB` (64), `DATA_SIZE_MIB` (128), `OUT`, `CONSOLE`, `ROOT_PASSWORD_HASH` (хеш по `openssl passwd -6`), `ROOT_PASSWORD_EMPTY` (`1` по умолчанию — пустой пароль root, если хеш не задан; `0` — оставить `/etc/shadow` из rootfs как есть). Скрипт делает всё без loop-устройств (отдельные файлы разделов собираются через `mkfs.vfat`/`mcopy`/`mke2fs` и записываются в образ через `dd`), но запускается от root, чтобы сохранить владельцев файлов rootfs. Результат — `alpine-zynq-s9-<режим>.img`: запишите его на SD-карту целиком (`dd` или balenaEtcher).
 
-Внутри образа: `BOOT.BIN`, `u-boot.img`, `zImage`, `devicetree.dtb`, `uInitrd` и `boot.scr` на FAT-разделе; SquashFS (zstd, блок 256K) с запасом 20 % на разделе 2; при `persistent` — ext4 на разделе 3. `boot.scr` использует адреса из штатного окружения U-Boot для S9 (`kernel_addr_r`, `fdt_addr_r`, `ramdisk_addr_r`) и грузит всё через `bootz`, образ initramfs — `uInitrd`. Скрипт убирает из rootfs `qemu-arm-static`, пишет свой `fstab` без записи корня и подставляет в `/init` нужный вариант upper (вместо ручного комментирования строк из раздела 7.3).
+Внутри образа: `BOOT.BIN`, `u-boot.img`, `uboot_env.bin` (если был в `UBOOT_DIR`), `zImage`, `devicetree.dtb`, `uInitrd`, `boot.scr` и `uEnv.txt` на FAT-разделе; SquashFS (zstd, блок 256K) с запасом 20 % на разделе 2; при `persistent` — ext4 на разделе 3.
 
-Workflow `build-image-s9.yml` (запуск вручную) собирает rootfs, U-Boot и ядро существующими workflow, затем собирает оба образа и **прогоняет их в QEMU** скриптом `scripts/test-image-qemu.py`. Для проверки собирается отдельная копия с временным паролем root; опубликованные образы (artifact `alpine-zynq-s9-images`, `*.img.gz`) собираются без пароля.
+Вся загрузка — в `boot.scr`. В окружении U-Boot для S9 (и mainline, и OpenWrt) есть только `kernel_addr_r`, `scriptaddr`, `fdt_high`, `initrd_high`, а `fdt_addr_r` и `ramdisk_addr_r` нет, поэтому скрипт задаёт адреса сам: `zImage` — `0x2000000` (до 16 МиБ, сборка образа проверяет размер), сам `boot.scr` — `0x3000000`, DTB — `0x4000000`, `uInitrd` — `0x5000000`; `fdt_high`/`initrd_high` из окружения потом переносят DTB и initrd ниже `0xefff000`. Переменные `devtype`/`devnum`/`distro_bootpart` выставляет только distro boot; если скрипт запущен иначе, берётся SD-карта, раздел 1. Параметры ядра можно дополнить без пересборки образа переменной `bootargs_extra`: строкой `bootargs_extra=clk_ignore_unused` в `uEnv.txt` (загрузчик OpenWrt) или `setenv bootargs_extra ...; saveenv` в консоли U-Boot. Перед загрузкой ядра скрипт выполняет `run wdstop` (переменная есть в обоих окружениях S9): U-Boot запускает watchdog с таймаутом 200 с и не кормит его, дальше его подхватывает служба `hw-watchdog` в rootfs.
+
+Два загрузчика — один путь:
+
+| Загрузчик | Как он находит `boot.scr` |
+|---|---|
+| mainline U-Boot из этого репозитория | distro boot ищет `boot.scr` на SD-карте |
+| U-Boot из OpenWrt-таргета S9 (`BOOT.BIN` = `verified-boot.bin`, `u-boot.img`, `uboot_env.bin`) | его `bootcmd` импортирует `uEnv.txt` с SD-карты и выполняет `uenvcmd`, а в `uEnv.txt` образа: `uenvcmd=load mmc 0:1 0x3000000 boot.scr && source 0x3000000`. Если загрузка не удалась, `bootcmd` уходит в `nandboot` |
+
+Для второго варианта положите в `UBOOT_DIR` `BOOT.BIN`, `u-boot.img` и `uboot_env.bin` с рабочей SD-карты OpenWrt. Без `uboot_env.bin` этот U-Boot возьмёт встроенное окружение, где `uEnv.txt` не читается. Скрипт убирает из rootfs `qemu-arm-static`, пишет свой `fstab` без записи корня и подставляет в `/init` нужный вариант upper (вместо ручного комментирования строк из раздела 7.3).
+
+Workflow `build-image-s9.yml` (запуск вручную) собирает rootfs, U-Boot и ядро существующими workflow, затем собирает оба образа и **прогоняет их в QEMU** скриптом `scripts/test-image-qemu.py`. Образ `tmpfs` проверяется с пустым паролем root, `persistent` — с временным паролем, так что проверены оба пути входа. Кроме overlay тест проверяет настройку rootfs: ни одна служба OpenRC не упала при загрузке, `swclock` вместо `hwclock`, служба `hw-watchdog` запущена, `/boot` не смонтирован, ядро видит не больше 512 МиБ. Затем тот же образ грузится через U-Boot в QEMU (`scripts/test-uboot-qemu.py`, см. ниже). Опубликованные образы (artifact `alpine-zynq-s9-images`, `*.img.gz`) собираются с пустым паролем root.
 
 ### Запуск образа в QEMU без платы
 
@@ -316,13 +327,13 @@ sh scripts/run-image-qemu.sh alpine-zynq-s9-tmpfs.img.gz
 |---|---|
 | `SNAPSHOT=1` (по умолчанию) | все записи отбрасываются при выходе, сам образ не меняется |
 | `SNAPSHOT=0` | записи сохраняются в копии `<образ>.qemu.img` рядом с образом (нужен распакованный `.img`); так в persistent-образе данные переживают перезапуск эмулятора |
-| `MEM_MIB=1024` | объём RAM |
+| `MEM_MIB=512` | объём RAM (как на S9) |
 | `NET=1` | добавляет сетевую карту в режиме NAT (`-nic user`) |
 
 Что делает скрипт: достаёт из FAT-раздела (смещение 4 МиБ) `zImage`, `devicetree.dtb` и `uInitrd`, отрезает 64-байтный заголовок U-Boot у `uInitrd` (QEMU нужен «сырой» `cpio.gz`), делает копию DTB с PHY Ethernet на MDIO-адресе 7 (`qemu.dtb`, см. ниже), дополняет копию карты до степени двойки (модель SD-карты в QEMU принимает только такие размеры) и запускает:
 
 ```bash
-qemu-system-arm -M xilinx-zynq-a9 -m 1024 \
+qemu-system-arm -M xilinx-zynq-a9 -m 512 \
     -kernel zImage -dtb qemu.dtb -initrd initramfs.cpio.gz \
     -append "console=ttyPS0,115200 earlycon" \
     -drive if=sd,format=raw,file=card.img,snapshot=on \
@@ -337,7 +348,7 @@ qemu-system-arm -M xilinx-zynq-a9 -m 1024 \
 mount | grep -E ' / | /mnt/lower '
 ```
 
-**Вход в систему.** В опубликованных образах пароль root заблокирован, поэтому до приглашения `login:` вы дойдёте, но войти не сможете. Для интерактивной работы соберите свой образ с паролем (хеш — `openssl passwd -6`):
+**Вход в систему.** По умолчанию у root пустой пароль (`ROOT_PASSWORD_EMPTY=1`): на приглашение `login:` введите `root`, пароль не спрашивается. По SSH так не войти: sshd в Alpine не принимает пустые пароли. Пароль задаётся на плате командой `passwd`, но в режиме `tmpfs` верхний слой живёт в RAM, и после перезагрузки пароль снова пустой; чтобы он сохранялся, используйте `MODE=persistent`. Сразу собрать образ с паролем (хеш — `openssl passwd -6`):
 
 ```bash
 sudo ROOT_PASSWORD_HASH="$(openssl passwd -6)" MODE=tmpfs \
@@ -347,7 +358,9 @@ sudo ROOT_PASSWORD_HASH="$(openssl passwd -6)" MODE=tmpfs \
 
 Автоматическая проверка (то, что делает CI): `scripts/test-image-qemu.py` загружает образ дважды (с тем же исправленным DTB и сетью `-nic user`) и проверяет overlay, запись в upper-слой и поведение после перезагрузки (в `tmpfs` файл исчезает, в `persistent` сохраняется). Полный вывод консоли каждой загрузки сохраняется в `*.qemu-boot<N>.log` рядом с образом; в CI эти логи публикуются как artifact `qemu-test-logs`.
 
-**Ограничения.** QEMU не запускает U-Boot, поэтому `boot.scr`, `BOOT.BIN`, `u-boot.img` и выбор источника загрузки так не проверить. Не эмулируются и особенности самой S9: NAND, PL, платы хешбордов, реальные тайминги DDR. Эмуляция проверяет ядро, DTB, initramfs, SquashFS/OverlayFS и запуск пользовательского пространства.
+**Загрузка через U-Boot.** `scripts/test-image-qemu.py` подаёт ядро в QEMU напрямую, поэтому отдельно есть `scripts/test-uboot-qemu.py`: он запускает в QEMU сам U-Boot для S9 (тестовая сборка `u-boot-qemu-test.elf`, см. [U-Boot для S9](Antminer-S9-U-Boot.md)) и даёт ему загрузить образ двумя путями: `distro` — штатный distro boot mainline U-Boot находит `boot.scr`; `openwrt` — дословно `bootcmd` из окружения U-Boot OpenWrt-таргета S9 (импорт `uEnv.txt`, `uenvcmd`). Оба доходят до входа root и проверяют, что ядро видит не больше 512 МиБ. QEMU грузит U-Boot proper без SPL и не сообщает режим загрузки с SD, поэтому в тестовой сборке окружение «нигде» (только значения по умолчанию); на плату её не ставить. Две особенности эмуляции: во встроенном окружении S9 нет `bootcmd`, поэтому тест запускает `run distro_bootcmd` сам; после U-Boot (в отличие от прямой подачи ядра) драйвер `cpufreq-dt` в QEMU не может сменить частоту CPU и падает в `BUG()`, поэтому тест передаёт ядру `cpufreq.off=1` через `bootargs_extra`.
+
+**Ограничения.** Не проверить в QEMU: `BOOT.BIN`/SPL, инициализацию DDR, выбор источника загрузки перемычками, сохранение окружения, сам watchdog S9 (модели SWDT в QEMU нет), NAND, PL, реальные тайминги DDR. Эмуляция проверяет U-Boot proper с `boot.scr`/`uEnv.txt`, ядро, DTB, initramfs, SquashFS/OverlayFS и запуск пользовательского пространства.
 
 ### Что проверено
 
@@ -357,7 +370,8 @@ sudo ROOT_PASSWORD_HASH="$(openssl passwd -6)" MODE=tmpfs \
 | Сборка образов обоих режимов | образы собираются; `/init` из раздела 7.3 в таком виде работает |
 | Загрузка в QEMU (`xilinx-zynq-a9`, ядро и initramfs подаются напрямую, образ — как SD-карта) на тестовом ARM-rootfs (статический BusyBox) | `/` — overlay (`lowerdir=/mnt/lower`), нижний слой — read-only squashfs, запись попадает в upper; tmpfs: файл исчезает после перезагрузки, persistent: сохраняется |
 | Загрузка полного Alpine rootfs из CI | см. результат workflow `build-image-s9.yml` |
-| `boot.scr` и загрузка через U-Boot, запуск на плате S9 | **не проверялось** (QEMU не эмулирует ни U-Boot, ни саму S9) |
+| `boot.scr` и `uEnv.txt` через U-Boot в QEMU (`test-uboot-qemu.py`, ядро 6.6.155 из `build-kernel-antminer-s9.sh`, U-Boot v2026.10, тестовый rootfs на статическом BusyBox) | оба пути (`distro` и `openwrt`) загружают ядро через `bootz` с DTB и initrd, доходят до входа root без пароля, ядро видит 512 МиБ (`MemTotal` 477120 kB). Контрольный прогон со **старым** `boot.scr` (с `${fdt_addr_r}`/`${ramdisk_addr_r}`) воспроизводит ошибку: `FDT and ATAGS support not compiled in`, U-Boot перезагружается |
+| Запуск на плате S9 | **не проверялось** |
 
 Замечания по результатам проверки: образ для QEMU приходится дополнять до степени двойки (тестовый скрипт делает это сам на временной копии); `sync` перед отключением питания обязателен даже в persistent-режиме.
 

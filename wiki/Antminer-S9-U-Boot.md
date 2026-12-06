@@ -31,6 +31,14 @@ sh scripts/build-uboot-antminer-s9.sh
 2. Подключите UART-консоль (115200 8N1) и загрузитесь с SD-карты (выбор источника загрузки на S9 задаётся перемычками платы — см. документацию на вашу ревизию).
 3. Ожидаемый результат — приглашение `antminer> ` в консоли.
 
+## Тестовая сборка для QEMU
+
+`QEMU_TEST_ELF=1 sh scripts/build-uboot-antminer-s9.sh` дополнительно собирает `u-boot-qemu-test.elf` — тот же U-Boot с `CONFIG_ENV_IS_NOWHERE=y`. Он нужен только `scripts/test-uboot-qemu.py`: QEMU запускает U-Boot proper без SPL и не сообщает режим загрузки с SD, из-за чего штатная сборка останавливается на `initcall env_init() failed`. На плату эту сборку не ставить: она не сохраняет окружение. В CI она собирается всегда и лежит в artifact `uboot-antminer-s9`.
+
+## Загрузчик из OpenWrt-таргета S9
+
+Проверенный на плате набор из OpenWrt-таргета S9 (`BOOT.BIN` = `verified-boot.bin`, `u-boot.img` из u-boot-xlnx, `uboot_env.bin`) тоже грузит образ из этого репозитория: его `bootcmd` читает `uEnv.txt` с SD-карты, а `uEnv.txt` образа запускает тот же `boot.scr`, что и mainline U-Boot. Подробнее — [SquashFS + OverlayFS](SquashFS-OverlayFS.md#14-готовый-образ-для-antminer-s9-скрипт-и-ci).
+
 Особенности штатного конфига: окружение хранится в FAT и NAND (`CONFIG_ENV_IS_IN_FAT`, `CONFIG_ENV_IS_IN_NAND`), консоль — UART1, Ethernet — GEM0 с PHY по адресу 1, поддержка NAND включена. **Не затирайте штатный NAND**, пока не убедились, что загрузка с SD работает.
 
 Если вывода нет, проверьте источник загрузки и консольный UART; см. также [«Диагностику»](Troubleshooting.md).

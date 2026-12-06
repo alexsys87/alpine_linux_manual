@@ -9,7 +9,7 @@
 #   SNAPSHOT=1   (default) discard all writes on exit; the image is never modified
 #   SNAPSHOT=0   keep writes in a copy "<image>.qemu.img" next to the image, so
 #                a persistent-mode image keeps its data between runs
-#   MEM_MIB=1024 RAM size      NET=1  add a user-mode NIC (GEM, NAT)
+#   MEM_MIB=512  RAM size (as on the S9)     NET=1  add a user-mode NIC (GEM, NAT)
 # The DTB is booted with its ethernet PHY moved to MDIO address 7: QEMU's Zynq GEM
 # answers only there, and with the S9 address (1) eth0 cannot be opened, so
 # udhcpc loops on "Network is down" and the boot never reaches a login prompt.
@@ -20,7 +20,7 @@ set -eu
 
 IMG=${1:?usage: run-image-qemu.sh IMAGE[.gz]}
 SNAPSHOT=${SNAPSHOT:-1}
-MEM_MIB=${MEM_MIB:-1024}
+MEM_MIB=${MEM_MIB:-512}
 NET=${NET:-0}
 BOOT_OFFSET_MIB=4   # the FAT partition starts at 4 MiB (see build-image-antminer-s9.sh)
 
