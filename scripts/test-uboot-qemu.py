@@ -13,6 +13,11 @@ Scenarios:
            itself; the test ends at "Starting kernel" (see the cpufreq note below)
   distro   autoboot interrupted, cpufreq switched off, then "boot" (= bootcmd):
            distro boot finds boot.scr, the test logs in
+  fit      autoboot interrupted, then fit.itb from the SD card is booted the way
+           the OpenWrt S9 U-Boot boots the NAND "kernel" partition ("bootm" of
+           the FIT at 0x2000000: zImage + dtb), with uInitrd added so the
+           SD image's root is found; the test ends once OpenRC starts (the
+           FIT dtb keeps the board's PHY address, so eth0 stays down in QEMU)
   openwrt  bootcmd of the OpenWrt S9 U-Boot environment (antminer-s9-env.txt in
            the OpenWrt S9 target), typed in verbatim: import uEnv.txt from the SD
            card and run uenvcmd; the NAND fallback is replaced by a marker
@@ -131,7 +136,26 @@ if not m:
 # clocks are not the S9's. cpufreq is irrelevant to this test: switch it off
 # through bootargs_extra, which boot.scr appends to the kernel command line.
 send("setenv bootargs_extra cpufreq.off=1\n")
-if scenario == "distro":
+if scenario == "fit":
+    send("setenv bootargs console=ttyPS0,115200 earlycon ${bootargs_extra}\n")
+    send("load mmc 0:1 0x2000000 fit.itb && load mmc 0:1 0x5000000 uInitrd "
+         "&& bootm 0x2000000 0x5000000\n")
+    m = wait_for(r"(?m)^(Starting kernel.*|ERROR.*|Bad .*|.*(?:failed|Unable to).*)\r?$",
+                 120, m.end())
+    if not m or not m.group(0).startswith("Starting kernel"):
+        finish(False, "bootm of fit.itb did not start the kernel")
+    t = text()
+    for need in ("Using 'config-1' configuration", "Kernel Image (no loading done)",
+                 "Booting using the fdt blob"):
+        if need not in t:
+            finish(False, f"U-Boot output lacks: {need}")
+    m2 = wait_for(r"OpenRC [0-9.]+ is starting up", TIMEOUT, m.end())
+    if not m2:
+        finish(False, "kernel from fit.itb did not reach OpenRC")
+    ok = "Machine model: Bitmain Antminer S9 Board" in text()
+    finish(ok, "fit.itb: zImage + dtb booted by bootm, OpenRC started" if ok
+           else "kernel started, but not with the S9 dtb from the FIT")
+elif scenario == "distro":
     send("boot\n")
 elif scenario == "openwrt":
     # bootcmd and loaduenv verbatim from antminer-s9-env.txt (OpenWrt S9 target);

@@ -698,7 +698,7 @@ qemu-system-arm -M xilinx-zynq-a9 -m 1G \
 
 Более простая и уже пройденная проверка — то, что вы уже делали в разделе 8: если внутри chroot (через `qemu-arm-static`) команды вроде `apk`, `passwd`, `ls` отрабатывают без `Illegal instruction`/`exec format error`, значит сама rootfs собрана под правильную архитектуру и в целом работоспособна.
 
-Готовый образ SD-карты для Antminer S9 (SquashFS + OverlayFS) запускается в QEMU одной командой `sh scripts/run-image-qemu.sh <образ>`; подробности — в `SQUASHFS-OVERLAY.md`, раздел 14 («Запуск образа в QEMU без платы»).
+Готовый образ SD-карты для Antminer S9 (SquashFS + OverlayFS) проверен на самой плате, а без платы запускается в QEMU одной командой `sh scripts/run-image-qemu.sh <образ>`; подробности — в `SQUASHFS-OVERLAY.md`, раздел 14 («Запуск образа в QEMU без платы»).
 
 ## 14. Первая загрузка платы
 
@@ -1008,3 +1008,5 @@ echo ">>> Дальше — разделы 10-12 README (ядро/U-Boot/FSBL) и
 ## 20. Вики-документация
 
 Этот мануал вместе с дополнениями `PACKAGING.md` и `SQUASHFS-OVERLAY.md` также оформлен как структурированная вики в каталоге [`wiki/`](wiki/Home.md): материал разбит по темам на отдельные страницы (подготовка хоста, сборка rootfs, загрузочная цепочка, развёртывание, кросс-компиляция, сборка пакетов, SquashFS + OverlayFS, диагностика) со сквозными ссылками между ними. Начните с главной страницы: **[wiki/Home.md](wiki/Home.md)**.
+
+Для платы **Bitmain Antminer S9** (Zynq-7010) есть готовые сборки U-Boot, ядра и SD-образа (SquashFS + OverlayFS) со скриптами и CI. Образ проверен на самой плате 2026-12-06: загрузка mainline SPL → U-Boot → ядро 6.6 → OpenRC, вход по UART, сеть, NAND. Страницы: [U-Boot](wiki/Antminer-S9-U-Boot.md), [ядро](wiki/Antminer-S9-Kernel.md), [образ](wiki/SquashFS-OverlayFS.md#14-готовый-образ-для-antminer-s9-скрипт-и-ci), [установка в NAND](wiki/NAND-Install.md).

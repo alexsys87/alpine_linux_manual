@@ -49,6 +49,10 @@ sh scripts/build-uboot-antminer-s9.sh
 
 `u-boot.img` этой сборки — legacy-образ с адресом загрузки и входа `0x04000000`, его загружает и SPL из `verified-boot.bin` OpenWrt-таргета (`U-Boot SPL 2016.03`, читает `u-boot.img` с FAT). Положите в `UBOOT_DIR` для `build-image-antminer-s9.sh` свой `BOOT.BIN` и `u-boot.img` отсюда, **без** `uboot_env.bin`: этот U-Boot хранит окружение в `uboot.env` и файл OpenWrt не читает. Связка SPL 2016.03 + U-Boot 2026.10 на плате не проверялась; mainline SPL из этого репозитория на плате работает (см. «Что проверено»).
 
+## Загрузка из NAND
+
+Mainline U-Boot из репозитория грузиться из NAND пока не может: в SPL нет поддержки NAND, в U-Boot нет команд UBI, окружение в NAND лежит по `0x300000` (раздел `fpga` в раскладке OpenWrt). Для NAND используется загрузчик OpenWrt-таргета — см. [Установка Alpine в NAND](NAND-Install.md).
+
 Особенности штатного конфига: окружение хранится в FAT и NAND (`CONFIG_ENV_IS_IN_FAT`, `CONFIG_ENV_IS_IN_NAND`), консоль — UART1, Ethernet — GEM0 с PHY по адресу 1, поддержка NAND включена. **Не затирайте штатный NAND**, пока не убедились, что загрузка с SD работает.
 
 Если вывода нет, проверьте источник загрузки и консольный UART; см. также [«Диагностику»](Troubleshooting.md).

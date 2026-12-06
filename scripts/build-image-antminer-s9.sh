@@ -1,7 +1,7 @@
 #!/bin/sh
 # Assemble a full SD-card image for the Antminer S9 from ready-made artifacts:
 #   partition 1: FAT32  BOOT.BIN, u-boot.img, [uboot_env.bin], zImage,
-#                devicetree.dtb, uInitrd, boot.scr, uEnv.txt
+#                devicetree.dtb, uInitrd, boot.scr, uEnv.txt, [fit.itb]
 #   partition 2: SquashFS (read-only Alpine rootfs + kernel modules)
 #   partition 3: ext4 overlay upper layer (only MODE=persistent)
 # The initramfs mounts the SquashFS and puts an OverlayFS on top of it.
@@ -197,6 +197,11 @@ if [ -f "$UBOOT_DIR/uboot_env.bin" ]; then
     mcopy -i "$WORK/boot.fat" "$UBOOT_DIR/uboot_env.bin" ::
 fi
 mcopy -i "$WORK/boot.fat" "$KERNEL_DIR/devicetree.dtb" ::devicetree.dtb
+# fit.itb (kernel + dtb for the NAND "kernel" partition, see
+# wiki/NAND-Install.md) travels on the FAT partition: /boot/fit.itb on the board.
+if [ -f "$KERNEL_DIR/fit.itb" ]; then
+    mcopy -i "$WORK/boot.fat" "$KERNEL_DIR/fit.itb" ::fit.itb
+fi
 
 IMG="$OUT/alpine-zynq-s9-$MODE.img"
 rm -f "$IMG"
