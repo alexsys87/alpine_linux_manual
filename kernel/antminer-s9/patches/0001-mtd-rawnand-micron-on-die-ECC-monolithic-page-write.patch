@@ -1,0 +1,44 @@
+mtd: rawnand: micron: on-die ECC page write in one data cycle on pl35x
+
+With nand-ecc-mode = "on-die" the Micron driver programs pages through
+nand_write_page_raw(), which sends the page and the OOB as two separate
+data-out operations. The pl35x controller has no op-parser pattern for a
+standalone data-out and rejects it with -ENOTSUPP, so every page write
+with OOB fails. On the Antminer S9 (MT29F2G08ABAEAWP) the bad block
+table could not be created:
+
+  nand_bbt: error while writing BBT block -524
+  No space left to write bad block table
+  pl35x-nand-controller: probe of e1000000.nand-controller failed with error -28
+
+pl35x already selects nand_monolithic_write_page_raw() as the raw page
+write for on-die ECC (one data cycle for page + OOB, the
+CMD-ADDR-DATA_OUT-CMD pattern it supports). Use it for the on-die ECC
+write too when the controller chose it; other controllers are unchanged.
+
+Applies to v6.6.155 and to current mainline (not fixed upstream).
+---
+diff --git a/drivers/mtd/nand/raw/nand_micron.c b/drivers/mtd/nand/raw/nand_micron.c
+index c01928819..626cc86ef 100644
+--- a/drivers/mtd/nand/raw/nand_micron.c
++++ b/drivers/mtd/nand/raw/nand_micron.c
+@@ -375,7 +375,18 @@ micron_nand_write_page_on_die_ecc(struct nand_chip *chip, const uint8_t *buf,
+ 	if (ret)
+ 		return ret;
+ 
+-	ret = nand_write_page_raw(chip, buf, oob_required, page);
++	/*
++	 * Program the page the way the controller writes raw pages. Some
++	 * controllers (pl35x) can only send data and OOB in one data cycle and
++	 * reject the separate OOB transfer of nand_write_page_raw() with
++	 * -ENOTSUPP, so every page write with OOB failed (the bad block table
++	 * could not be written and the controller probe failed).
++	 */
++	if (chip->ecc.write_page_raw == nand_monolithic_write_page_raw)
++		ret = nand_monolithic_write_page_raw(chip, buf, oob_required,
++						     page);
++	else
++		ret = nand_write_page_raw(chip, buf, oob_required, page);
+ 	micron_nand_on_die_ecc_setup(chip, false);
+ 
+ 	return ret;
