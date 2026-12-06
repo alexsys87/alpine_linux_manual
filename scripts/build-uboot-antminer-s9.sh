@@ -56,7 +56,7 @@ make bitmain_antminer_s9_defconfig
 scripts/config --enable USE_BOOTCOMMAND --set-str BOOTCOMMAND "run distro_bootcmd"
 make olddefconfig
 # The options the patches add must survive olddefconfig.
-for opt in 'CONFIG_BOOTCOMMAND="run distro_bootcmd"' CONFIG_SPL_NAND_SUPPORT=y CONFIG_SPL_MTD=y \
+for opt in 'CONFIG_BOOTCOMMAND="run distro_bootcmd"' CONFIG_SPL_NAND_SUPPORT=y CONFIG_SPL_MTD=y CONFIG_SPL_OF_TRANSLATE=y \
            CONFIG_SYS_NAND_U_BOOT_OFFS=0x100000 CONFIG_ENV_OFFSET=0x300000 \
            CONFIG_ENV_RANGE=0x80000 CONFIG_BOOT_SCRIPT_OFFSET=0x380000; do
     grep -qx "$opt" .config || { echo "Missing in .config: $opt" >&2; exit 1; }

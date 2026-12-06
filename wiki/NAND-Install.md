@@ -86,13 +86,11 @@ flash_erase /dev/mtd5 0 0 && nandwrite -p /dev/mtd5 /boot/fit.itb
 Проверка записанного: перечитать и сравнить с исходным файлом. Сравнение верно, если в начале раздела нет плохих блоков (`nanddump` их пропускает):
 
 ```sh
-for p in "0 BOOT.BIN" "1 u-boot.img" "3 boot-nand.scr" "5 fit.itb"; do
-    set -- $p; SIZE=$(stat -c %s /boot/$2)
-    nanddump -q -s 0 -l "$SIZE" -f /tmp/chk.bin /dev/mtd$1 &&
-        head -c "$SIZE" /tmp/chk.bin | cmp - /boot/$2 && echo "mtd$1 $2 OK"
-done
-rm -f /tmp/chk.bin
+chk() { SIZE=$(stat -c %s "/boot/$2"); nanddump -q -s 0 -l "$SIZE" -f /tmp/chk.bin "/dev/mtd$1" && head -c "$SIZE" /tmp/chk.bin | cmp - "/boot/$2" && echo "mtd$1 $2 OK"; }
+chk 0 BOOT.BIN; chk 1 u-boot.img; chk 3 boot-nand.scr; chk 5 fit.itb; rm -f /tmp/chk.bin
 ```
+
+Каждая команда записана в одну строку: если вставить в консоль многострочный цикл, строки могут склеиться, и `SIZE=...` окажется приставкой к `nanddump` (переменная будет пустой, `nanddump` напишет `unable to parse the number ''`).
 
 ## Шаг 4. Корневая ФС
 
@@ -168,7 +166,7 @@ VFS: Mounted root (ubifs filesystem) ...
 
 | Что | Результат |
 |---|---|
-| Сборка U-Boot v2026.10 с патчами (`scripts/build-uboot-antminer-s9.sh`) | SPL с драйвером NAND: `spl/boot.bin` 121 300 байт, меньше блока NAND (скрипт это проверяет). В DT SPL есть `memory-controller@e000e000` и `nand-controller@0,0`. В окружении по умолчанию: `script_offset_f=0x380000`, `script_size_f=0x40000` |
+| Сборка U-Boot v2026.10 с патчами (`scripts/build-uboot-antminer-s9.sh`) | SPL с драйвером NAND: `spl/boot.bin` 122 100 байт, меньше блока NAND (скрипт это проверяет). В DT SPL есть `memory-controller@e000e000` и `nand-controller@0,0`. В окружении по умолчанию: `script_offset_f=0x380000`, `script_size_f=0x40000` |
 | `scripts/test-uboot-qemu.py`, сценарий `spl` | SPL стартует, загружает `u-boot.img` с SD-карты и запускает его (первая версия патча, упавшая на плате с `### ERROR ### Please RESET the board ###`, на этом тесте падает так же) |
 | `scripts/test-uboot-qemu.py`, сценарий `nand` (QEMU без NAND) | окружение по умолчанию и `bootcmd_nand`, команда `fpga loadmk`, `boot-nand.scr` — корректный образ скрипта; `fit.itb` загружается через `bootm` с `0x6000000`, OpenRC стартует |
 | `scripts/test-image-qemu.py` | в DTB on-die ECC и разделы из таблицы выше |
