@@ -57,7 +57,7 @@
 - Ethernet (GEM, RGMII, 100 Мбит/с), DHCP, `apk add` из сети;
 - NAND: таблица плохих блоков найдена, разделы прежней раскладки читаются, UBI, записанный на NAND раньше, подключается (подстраница 512), `nanddump` всех разделов без неисправленных ошибок ECC.
 
-Найденные при запуске недочёты исправлены и описаны в [wiki/Antminer-S9-Kernel.md](wiki/Antminer-S9-Kernel.md). На плате ещё не выполнялись запись на NAND из Linux и загрузка Alpine из NAND ([wiki/NAND-Install.md](wiki/NAND-Install.md)).
+Найденные при запуске недочёты исправлены и описаны в [wiki/Antminer-S9-Kernel.md](wiki/Antminer-S9-Kernel.md). В тот же день Alpine установлен в NAND по [wiki/NAND-Install.md](wiki/NAND-Install.md) и загружен из неё: SPL и U-Boot из репозитория, `fit.itb`, корень на UBIFS, до приглашения входа.
 
 ## Ограничения
 
