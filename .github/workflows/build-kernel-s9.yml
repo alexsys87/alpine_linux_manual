@@ -7,6 +7,7 @@ on:
     paths:
       - 'kernel/antminer-s9/**'
       - 'scripts/build-kernel-antminer-s9.sh'
+      - 'scripts/make-fit-antminer-s9.sh'
       - '.github/workflows/build-kernel-s9.yml'
 
 jobs:

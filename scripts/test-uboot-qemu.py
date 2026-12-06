@@ -3,8 +3,8 @@
 
 test-image-qemu.py hands the kernel to QEMU directly; this test instead starts
 the S9 U-Boot (u-boot-qemu-test.elf, see build-uboot-antminer-s9.sh) and lets it
-boot the image, so boot.scr, the load addresses and the bootz hand-off are
-exercised. QEMU runs U-Boot proper (no SPL, no DDR init) and cannot report
+boot the image, so boot.scr, the load addresses and the bootm hand-off of
+fit.itb (zImage + DTB) are exercised. QEMU runs U-Boot proper (no SPL, no DDR init) and cannot report
 an SD boot mode, so the test build keeps its environment "nowhere" (defaults).
 
 Scenarios:
@@ -21,12 +21,13 @@ Scenarios:
            it must report no bitstream and a failed kernel load); fit.itb is
            booted the way boot-nand.scr boots it ("bootm" of
            the FIT at 0x6000000: zImage + dtb), with uInitrd added so the SD
-           image's root is found. The test ends once OpenRC starts (the FIT dtb
-           keeps the board's PHY address, so eth0 stays down in QEMU)
+           image's root is found (boot.scr does the same from the SD card).
+           The test ends once OpenRC starts
 
 QEMU's GEM answers MDIO only at PHY address 7 (see test-image-qemu.py): boot an
-image whose devicetree.dtb has the PHY moved there, or eth0 never comes up and
-the Alpine boot stalls in udhcpc.
+image whose fit.itb carries a DTB with the PHY moved there (make-fit-antminer-s9.sh,
+as the CI workflow does), or eth0 never comes up and the Alpine boot stalls in
+udhcpc.
 
   spl      the board's SPL from the QEMU test build (spl-qemu-test.bin, see
            build-uboot-antminer-s9.sh) instead of U-Boot proper: SPL must start

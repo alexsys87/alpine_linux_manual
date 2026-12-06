@@ -282,10 +282,10 @@ mount --bind /mnt/data/var-lib-myapp /var/lib/myapp
 
 ## 14. Запуск образа в QEMU без платы
 
-Образ можно запустить без платы: QEMU эмулирует обобщённую плату Zynq-7000 (машина `xilinx-zynq-a9`: Cortex-A9, Cadence UART/GEM, SDHCI), а образ подключается к ней как SD-карта. Скрипт `scripts/run-image-qemu.sh` берёт `zImage`, `devicetree.dtb` и `uInitrd` из FAT-раздела самого образа, поэтому нужен один файл — `alpine-zynq-s9-<режим>.img` (или `.img.gz` из artifact `alpine-zynq-s9-images`).
+Образ можно запустить без платы: QEMU эмулирует обобщённую плату Zynq-7000 (машина `xilinx-zynq-a9`: Cortex-A9, Cadence UART/GEM, SDHCI), а образ подключается к ней как SD-карта. Скрипт `scripts/run-image-qemu.sh` берёт `fit.itb` и `uInitrd` из FAT-раздела самого образа и достаёт из `fit.itb` `zImage` и DTB (`dumpimage`), поэтому нужен один файл — `alpine-zynq-s9-<режим>.img` (или `.img.gz` из artifact `alpine-zynq-s9-images`).
 
 ```bash
-sudo apt-get install -y qemu-system-arm mtools device-tree-compiler
+sudo apt-get install -y qemu-system-arm mtools device-tree-compiler u-boot-tools
 sh scripts/run-image-qemu.sh alpine-zynq-s9-tmpfs.img.gz
 ```
 
@@ -298,7 +298,7 @@ sh scripts/run-image-qemu.sh alpine-zynq-s9-tmpfs.img.gz
 | `MEM_MIB=512` | объём RAM (как на S9) |
 | `NET=1` | добавляет сетевую карту в режиме NAT (`-nic user`) |
 
-Что делает скрипт: достаёт из FAT-раздела (смещение 4 МиБ) `zImage`, `devicetree.dtb` и `uInitrd`, отрезает 64-байтный заголовок U-Boot у `uInitrd` (QEMU нужен «сырой» `cpio.gz`), делает копию DTB с PHY Ethernet на MDIO-адресе 7 (`qemu.dtb`, см. ниже), дополняет копию карты до степени двойки (модель SD-карты в QEMU принимает только такие размеры) и запускает:
+Что делает скрипт: достаёт из FAT-раздела (смещение 4 МиБ) `fit.itb` и `uInitrd`, распаковывает из `fit.itb` `zImage` и `devicetree.dtb` (`dumpimage -p 0` и `-p 1`), отрезает 64-байтный заголовок U-Boot у `uInitrd` (QEMU нужен «сырой» `cpio.gz`), делает копию DTB с PHY Ethernet на MDIO-адресе 7 (`qemu.dtb`, см. ниже), дополняет копию карты до степени двойки (модель SD-карты в QEMU принимает только такие размеры) и запускает:
 
 ```bash
 qemu-system-arm -M xilinx-zynq-a9 -m 512 \

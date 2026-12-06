@@ -1,7 +1,7 @@
 #!/bin/sh
 # Assemble a full SD-card image for the Antminer S9 from ready-made artifacts:
-#   partition 1: FAT32  BOOT.BIN, u-boot.img, zImage, devicetree.dtb, uInitrd,
-#                boot.scr, and for the NAND install boot-nand.scr, [fit.itb]
+#   partition 1: FAT32  BOOT.BIN, u-boot.img, fit.itb (zImage + DTB), uInitrd,
+#                boot.scr, and for the NAND install boot-nand.scr
 #   partition 2: SquashFS (read-only Alpine rootfs + kernel modules)
 #   partition 3: ext4 overlay upper layer (only MODE=persistent)
 # The initramfs mounts the SquashFS and puts an OverlayFS on top of it.
@@ -9,12 +9,14 @@
 #
 # Inputs (artifacts of the other build scripts/workflows):
 #   ROOTFS_TAR  alpine-zynq-rootfs.tar.gz     (build-alpine-zynq-rootfs.sh)
-#   KERNEL_DIR  dir with zImage, devicetree.dtb, modules.tar.gz (or modules/)
+#   KERNEL_DIR  dir with fit.itb (build-kernel-antminer-s9.sh or
+#               make-fit-antminer-s9.sh), modules.tar.gz (or modules/)
 #   UBOOT_DIR   dir with BOOT.BIN and u-boot.img (build-uboot-antminer-s9.sh)
 # Boot: boot.scr does the whole boot; U-Boot runs it through distro boot.
-# boot-nand.scr is the boot script for the NAND "script" partition
-# (wiki/NAND-Install.md); BOOT.BIN, u-boot.img and fit.itb on the FAT
-# partition are the files written to NAND.
+# The kernel and its DTB come from one file, fit.itb, from the SD card and
+# from NAND alike. boot-nand.scr is the boot script for the NAND "script"
+# partition (wiki/NAND-Install.md); BOOT.BIN, u-boot.img and fit.itb on the
+# FAT partition are the files written to NAND.
 # Options (environment):
 #   MODE=tmpfs|persistent   upper layer in RAM (default) or on partition 3
 #   BOOT_SIZE_MIB=64  DATA_SIZE_MIB=128  OUT=./image-out
@@ -43,15 +45,15 @@ case "$ROOT_PASSWORD_EMPTY" in 0|1) ;; *) echo "ROOT_PASSWORD_EMPTY must be 0 or
 for cmd in tar mksquashfs cpio gzip mkimage mkfs.vfat mcopy mke2fs sfdisk dd truncate; do
     command -v "$cmd" >/dev/null || { echo "Missing: $cmd" >&2; exit 1; }
 done
-for f in "$ROOTFS_TAR" "$KERNEL_DIR/zImage" "$KERNEL_DIR/devicetree.dtb" \
+for f in "$ROOTFS_TAR" "$KERNEL_DIR/fit.itb" \
          "$UBOOT_DIR/BOOT.BIN" "$UBOOT_DIR/u-boot.img"; do
     [ -f "$f" ] || { echo "Missing input: $f" >&2; exit 1; }
 done
 [ -f "$KERNEL_DIR/modules.tar.gz" ] || [ -d "$KERNEL_DIR/modules" ] || \
     { echo "Missing $KERNEL_DIR/modules.tar.gz or modules/" >&2; exit 1; }
-# boot.scr loads zImage at 0x2000000 while it runs from 0x3000000 (see step 4).
-[ "$(stat -c %s "$KERNEL_DIR/zImage")" -le 16777216 ] || \
-    { echo "zImage is larger than 16 MiB and would overwrite boot.scr in RAM" >&2; exit 1; }
+# fit.itb is loaded to 0x6000000 and must fit the 16 MiB NAND kernel partition.
+[ "$(stat -c %s "$KERNEL_DIR/fit.itb")" -le 16777216 ] || \
+    { echo "fit.itb is larger than 16 MiB (NAND kernel partition)" >&2; exit 1; }
 
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd -P)
@@ -157,12 +159,12 @@ chmod +x "$INITRD/init"
 mkimage -A arm -O linux -T ramdisk -C gzip -d "$WORK/initramfs.cpio.gz" "$WORK/uInitrd" >/dev/null
 
 echo ">>> 4/6 boot.scr, boot-nand.scr"
-# The S9 U-Boot environment defines kernel_addr_r but neither fdt_addr_r nor
-# ramdisk_addr_r, so all three are set here. Map:
-#   0x2000000 zImage (up to 16 MiB)   0x3000000 scriptaddr (this script)
-#   0x4000000 DTB                     0x5000000 uInitrd
-# 0x4000000 and up is free once U-Boot has relocated to the top of RAM.
-# fdt_high/initrd_high from the S9 environment then move the DTB and initrd
+# Map (the same as boot-nand.scr where it overlaps):
+#   0x3000000 scriptaddr (this script)   0x5000000 uInitrd
+#   0x6000000 fit.itb (up to 16 MiB)
+# 0x5000000 and up is free once U-Boot has relocated to the top of RAM.
+# bootm runs the zImage from the FIT in place ("kernel_noload") with the FIT's
+# DTB; fdt_high/initrd_high from the S9 environment move the DTB and initrd
 # below 0xefff000.
 # devtype/devnum/distro_bootpart are set only by the distro boot scan; when the
 # script is sourced by hand, default to the SD card, partition 1.
@@ -172,13 +174,10 @@ echo ">>> 4/6 boot.scr, boot-nand.scr"
 # the image: setenv bootargs_extra ...; saveenv at the U-Boot prompt.
 cat > "$WORK/boot.cmd" <<CMD
 echo Booting Alpine (SquashFS + OverlayFS, $MODE)
-setenv kernel_addr_r 0x2000000
-setenv fdt_addr_r 0x4000000
-setenv ramdisk_addr_r 0x5000000
 if test -z "\${devtype}"; then setenv devtype mmc; setenv devnum 0; setenv distro_bootpart 1; fi
 if env exists wdstop; then run wdstop; fi
 setenv bootargs console=$CONSOLE earlycon \${bootargs_extra}
-if load \${devtype} \${devnum}:\${distro_bootpart} \${kernel_addr_r} zImage && load \${devtype} \${devnum}:\${distro_bootpart} \${fdt_addr_r} devicetree.dtb && load \${devtype} \${devnum}:\${distro_bootpart} \${ramdisk_addr_r} uInitrd; then bootz \${kernel_addr_r} \${ramdisk_addr_r} \${fdt_addr_r}; fi
+if load \${devtype} \${devnum}:\${distro_bootpart} 0x6000000 fit.itb && load \${devtype} \${devnum}:\${distro_bootpart} 0x5000000 uInitrd; then bootm 0x6000000 0x5000000; fi
 echo boot.scr: loading or booting the kernel failed
 CMD
 mkimage -A arm -O linux -T script -C none -n "boot" -d "$WORK/boot.cmd" "$WORK/boot.scr" >/dev/null
@@ -205,17 +204,12 @@ mkimage -A arm -O linux -T script -C none -n "boot-nand" -d "$WORK/boot-nand.cmd
 echo ">>> 5/6 Partitions"
 truncate -s "${BOOT_SIZE_MIB}M" "$WORK/boot.fat"
 mkfs.vfat -F 32 -n BOOT "$WORK/boot.fat" >/dev/null
-for f in "$UBOOT_DIR/BOOT.BIN" "$UBOOT_DIR/u-boot.img" "$KERNEL_DIR/zImage" \
+# fit.itb is also what gets written to the NAND "kernel" partition: on the
+# board it is /boot/fit.itb once /boot is mounted (wiki/NAND-Install.md).
+for f in "$UBOOT_DIR/BOOT.BIN" "$UBOOT_DIR/u-boot.img" "$KERNEL_DIR/fit.itb" \
          "$WORK/uInitrd" "$WORK/boot.scr" "$WORK/boot-nand.scr"; do
     mcopy -i "$WORK/boot.fat" "$f" ::
 done
-mcopy -i "$WORK/boot.fat" "$KERNEL_DIR/devicetree.dtb" ::devicetree.dtb
-# fit.itb (kernel + dtb for the NAND "kernel" partition, see
-# wiki/NAND-Install.md) travels on the FAT partition: /boot/fit.itb on the board
-# once /boot is mounted.
-if [ -f "$KERNEL_DIR/fit.itb" ]; then
-    mcopy -i "$WORK/boot.fat" "$KERNEL_DIR/fit.itb" ::fit.itb
-fi
 
 IMG="$OUT/alpine-zynq-s9-$MODE.img"
 rm -f "$IMG"

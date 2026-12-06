@@ -1,6 +1,6 @@
 #!/bin/sh
 # Build a Linux kernel (zImage + dtb + modules) for the Bitmain Antminer S9,
-# plus fit.itb (zImage + dtb) for the NAND "kernel" partition.
+# plus fit.itb (zImage + dtb): the kernel file the SD card and NAND boot from.
 # The S9 is not in mainline Linux, so its DTS comes from kernel/antminer-s9/.
 # Run on a Debian/Ubuntu host; root is needed only to install packages:
 #   sudo apt-get install build-essential bc bison flex libssl-dev libelf-dev \
@@ -10,7 +10,8 @@ set -eu
 
 KERNEL_TAG=${KERNEL_TAG:-v6.6.155}
 KERNEL_URL=${KERNEL_URL:-https://github.com/gregkh/linux.git}
-BOARD_DIR=$(cd "$(dirname "$0")/../kernel/antminer-s9" && pwd -P)
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P)
+BOARD_DIR=$(cd "$SCRIPT_DIR/../kernel/antminer-s9" && pwd -P)
 WORKDIR=${WORKDIR:-"$(pwd)/kernel-build"}
 OUT=${OUT:-"$WORKDIR/out"}
 
@@ -65,60 +66,8 @@ cp "$DTS_DIR/zynq-antminer-s9.dtb" "$OUT/devicetree.dtb"
 make INSTALL_MOD_PATH="$OUT/modules" modules_install >/dev/null
 cp .config "$OUT/config"
 
-# fit.itb for the NAND "kernel" partition (16 MiB, see wiki/NAND-Install.md).
-# It carries the same zImage that boots from the SD card (bootz), as a
-# "kernel_noload" image: U-Boot runs the zImage where the FIT lies (0x6000000
-# after "nboot" in the NAND boot script) and its decompressor unpacks the
-# kernel to 0x8000, well below. A raw Image is not used: in QEMU a raw Image
-# started by bootm saw no RAM ("Ignoring memory block 0x0 - 0x20000000"),
-# while this zImage FIT boots (scripts/test-uboot-qemu.py, scenario fit).
-FIT_DIR="$WORKDIR/fit"
-rm -rf "$FIT_DIR"
-mkdir -p "$FIT_DIR"
-cp "$OUT/zImage" "$OUT/devicetree.dtb" "$FIT_DIR/"
-cat > "$FIT_DIR/fit.its" <<ITS
-/dts-v1/;
-
-/ {
-	description = "Alpine Linux for the Antminer S9 (Linux $RELEASE)";
-	#address-cells = <1>;
-
-	images {
-		kernel-1 {
-			description = "Linux $RELEASE (zImage)";
-			data = /incbin/("zImage");
-			type = "kernel_noload";
-			arch = "arm";
-			os = "linux";
-			compression = "none";
-			load = <0>;
-			entry = <0>;
-			hash-1 { algo = "crc32"; };
-			hash-2 { algo = "sha1"; };
-		};
-		fdt-1 {
-			description = "Bitmain Antminer S9 device tree";
-			data = /incbin/("devicetree.dtb");
-			type = "flat_dt";
-			arch = "arm";
-			compression = "none";
-			hash-1 { algo = "crc32"; };
-			hash-2 { algo = "sha1"; };
-		};
-	};
-
-	configurations {
-		default = "config-1";
-		config-1 {
-			description = "Antminer S9";
-			kernel = "kernel-1";
-			fdt = "fdt-1";
-		};
-	};
-};
-ITS
-(cd "$FIT_DIR" && mkimage -f fit.its "$OUT/fit.itb" >/dev/null)
+# fit.itb (zImage + DTB): the kernel file the SD card and NAND boot from
+# (scripts/make-fit-antminer-s9.sh, wiki/NAND-Install.md).
+sh "$SCRIPT_DIR/make-fit-antminer-s9.sh" "$OUT/zImage" "$OUT/devicetree.dtb" "$OUT/fit.itb" "$RELEASE"
 FIT_SIZE=$(stat -c %s "$OUT/fit.itb")
-[ "$FIT_SIZE" -le 16777216 ] || \
-    { echo "fit.itb is $FIT_SIZE bytes, larger than the 16 MiB NAND kernel partition" >&2; exit 1; }
 echo ">>> Done ($RELEASE): $OUT/zImage, devicetree.dtb, fit.itb ($FIT_SIZE bytes), modules/, config"
