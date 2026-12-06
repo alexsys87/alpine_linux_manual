@@ -1,0 +1,126 @@
+mtd: rawnand: pl35x, micron: subpage read/write with on-die ECC
+
+Port of the changes in the OpenWrt S9 kernel's pl35x-nand-controller.c and
+nand_micron.c (6.12 based) to 6.6, so both systems use the NAND the same way.
+
+With on-die ECC the chip corrects each 512-byte sector itself, so the
+controller does not need the whole page:
+- pl35x: for on-die ECC set NAND_SUBPAGE_READ and clear
+  NAND_NO_SUBPAGE_WRITE.
+- micron: read_subpage (read only the requested range, ECC status from the
+  status register) and write_subpage (the core passes the full page buffer
+  with 0xFF outside the subpage; it is written through the on-die ECC page
+  write, which patch 0001 makes a single data cycle on pl35x).
+
+Why it matters: UBI places the VID header at the subpage size. The OpenWrt
+kernel (with these changes) gives 512, a kernel without them 2048; UBI
+refuses volumes with a different VID header offset, so without this patch
+the UBI volumes on the shared NAND (OpenWrt rootfs, nand_install,
+nand-backup) could not be attached, and volumes made here would not attach
+in OpenWrt.
+
+Requires 0001 (write_subpage goes through micron_nand_write_page_on_die_ecc).
+---
+diff --git a/drivers/mtd/nand/raw/pl35x-nand-controller.c b/drivers/mtd/nand/raw/pl35x-nand-controller.c
+--- a/drivers/mtd/nand/raw/pl35x-nand-controller.c
++++ b/drivers/mtd/nand/raw/pl35x-nand-controller.c
+@@ -939,6 +939,15 @@
+ 	return ret;
+ }
+ 
++static void pl35x_nand_setup_ondie_ecc(struct nand_chip *chip)
++{
++	/* NAND with on-die ECC supports subpage reads */
++	chip->options |= NAND_SUBPAGE_READ;
++
++	/* NAND with on-die ECC may support subpage writes */
++	chip->options &= ~(NAND_NO_SUBPAGE_WRITE);
++}
++
+ static int pl35x_nand_attach_chip(struct nand_chip *chip)
+ {
+ 	const struct nand_ecc_props *requirements =
+@@ -973,6 +982,7 @@
+ 
+ 	switch (chip->ecc.engine_type) {
+ 	case NAND_ECC_ENGINE_TYPE_ON_DIE:
++		pl35x_nand_setup_ondie_ecc(chip);
+ 		/* Keep these legacy BBT descriptors for ON_DIE situations */
+ 		chip->bbt_td = &bbt_main_descr;
+ 		chip->bbt_md = &bbt_mirror_descr;
+diff --git a/drivers/mtd/nand/raw/nand_micron.c b/drivers/mtd/nand/raw/nand_micron.c
+--- a/drivers/mtd/nand/raw/nand_micron.c
++++ b/drivers/mtd/nand/raw/nand_micron.c
+@@ -366,6 +366,46 @@
+ }
+ 
+ static int
++micron_nand_read_subpage_on_die_ecc(struct nand_chip *chip, uint32_t data_offs,
++				    uint32_t readlen, uint8_t *bufpoi, int page)
++{
++	struct mtd_info *mtd = nand_to_mtd(chip);
++	u8 status;
++	int ret, max_bitflips = 0;
++
++	ret = micron_nand_on_die_ecc_setup(chip, true);
++	if (ret)
++		return ret;
++
++	ret = nand_status_op(chip, &status);
++	if (ret)
++		goto out;
++
++	ret = nand_read_page_op(chip, page, data_offs,
++				bufpoi + data_offs, readlen);
++	if (ret)
++		goto out;
++
++	ret = nand_status_op(chip, &status);
++	if (ret)
++		goto out;
++
++	if (status & NAND_STATUS_FAIL) {
++		/* uncorrected */
++		mtd->ecc_stats.failed++;
++	} else if (status & NAND_ECC_STATUS_WRITE_RECOMMENDED) {
++		/* corrected */
++		max_bitflips = mtd->bitflip_threshold;
++		mtd->ecc_stats.corrected += max_bitflips;
++	}
++
++out:
++	micron_nand_on_die_ecc_setup(chip, false);
++
++	return ret ? ret : max_bitflips;
++}
++
++static int
+ micron_nand_write_page_on_die_ecc(struct nand_chip *chip, const uint8_t *buf,
+ 				  int oob_required, int page)
+ {
+@@ -392,6 +432,15 @@
+ 	return ret;
+ }
+ 
++static int
++micron_nand_write_subpage_on_die_ecc(struct nand_chip *chip,
++				     uint32_t offset, uint32_t data_len,
++				     const uint8_t *data_buf,
++				     int oob_required, int page)
++{
++	return micron_nand_write_page_on_die_ecc(chip, data_buf, oob_required, page);
++}
++
+ enum {
+ 	/* The NAND flash doesn't support on-die ECC */
+ 	MICRON_ON_DIE_UNSUPPORTED,
+@@ -561,7 +610,9 @@
+ 		chip->ecc.strength = requirements->strength;
+ 		chip->ecc.algo = NAND_ECC_ALGO_BCH;
+ 		chip->ecc.read_page = micron_nand_read_page_on_die_ecc;
++		chip->ecc.read_subpage = micron_nand_read_subpage_on_die_ecc;
+ 		chip->ecc.write_page = micron_nand_write_page_on_die_ecc;
++		chip->ecc.write_subpage = micron_nand_write_subpage_on_die_ecc;
+ 
+ 		if (ondie == MICRON_ON_DIE_MANDATORY) {
+ 			chip->ecc.read_page_raw = nand_read_page_raw_notsupp;
