@@ -2,9 +2,7 @@ name: Build rootfs
 
 on:
   workflow_dispatch:
-  workflow_call:
-  push:
-    tags: ['v*']
+  workflow_call:   # tags: called by build-image-s9.yml, which publishes the release
 
 permissions:
   contents: write

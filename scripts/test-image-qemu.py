@@ -17,6 +17,17 @@ QEMU gets 512 MiB like the S9. Besides the overlay layout the test checks the
 board setup of the rootfs: no OpenRC service fails during boot, swclock instead
 of hwclock, the hw-watchdog service, /boot not mounted automatically.
 
+SSH: sshd allows a root password login and refuses an empty password; with a
+ROOT_PASSWORD the test logs in over SSH from the host (QEMU forwards host port
+2222 to the guest's 22; needs sshpass), without one it checks that the empty
+password is refused.
+
+nand_install (MODE tmpfs, or NAND_INSTALL_TEST=1): QEMU has no S9 NAND, so the
+test loads nandsim with the board's chip ID (Micron 2c da, 256 MiB, 2 KiB pages)
+and the partition sizes of the NAND layout, runs nand_install -y on it and then
+checks the result itself: the UBIFS volume mounts and holds the system with the
+NAND fstab (the raw partitions are read back by nand_install).
+
 Usage: test-image-qemu.py IMAGE KERNEL DTB INITRAMFS MODE [ROOT_PASSWORD]
 Without ROOT_PASSWORD the image must allow a root login without a password.
 """
@@ -44,6 +55,7 @@ subprocess.run(["cp", "--sparse=always", image, tmp_image], check=True)
 os.truncate(tmp_image, padded)
 
 QEMU_GEM_PHY_ADDR = 7   # hard-wired in QEMU hw/arm/xilinx_zynq.c
+SSH_PORT = int(os.environ.get("SSH_PORT", "2222"))
 
 
 def make_qemu_dtb(src, dst):
@@ -69,7 +81,8 @@ class Session:
             "qemu-system-arm", "-M", "xilinx-zynq-a9", "-m", "512",
             "-kernel", kernel, "-dtb", qemu_dtb, "-initrd", initramfs,
             "-drive", f"if=sd,format=raw,file={tmp_image}",
-            "-nic", "user,model=cadence_gem",   # slirp DHCP gives eth0 a lease
+            # slirp DHCP gives eth0 a lease; host port 2222 -> guest sshd
+            "-nic", f"user,model=cadence_gem,hostfwd=tcp:127.0.0.1:{SSH_PORT}-:22",
             "-append", "console=ttyPS0,115200 earlycon",
             "-display", "none", "-monitor", "none",
             "-serial", "null", "-serial", "stdio",   # ttyPS0 is the second UART
@@ -143,13 +156,13 @@ class Session:
         time.sleep(2)
         self.pump(1)
 
-    def run(self, command):
+    def run(self, command, timeout=30):
         self.n += 1
         s, e = f"TOKS{self.n}X", f"TOKE{self.n}X"
         pos = len(self.text())
         # Quote-split tokens so the echoed command line never matches the output pattern.
         self.send(f'echo "{s[:3]}""{s[3:]}"; {command}; echo "{e[:3]}""{e[3:]}"\n')
-        end = time.time() + 30
+        end = time.time() + timeout
         rx = re.compile(re.escape(s) + r"\r?\n(.*?)\r?\n?" + re.escape(e), re.S)
         while time.time() < end:
             self.pump()
@@ -238,6 +251,56 @@ if mode == "persistent":
     check("upper is ext4 on mmcblk0p3", "ext4" in upper and "mmcblk0p3" in upper)
 else:
     check("upper is tmpfs", "tmpfs" in upper)
+
+# --- SSH
+sshd = s.run("sshd -T 2>/dev/null | grep -E '^(permitrootlogin|permitemptypasswords) '")
+check(f"sshd: root password login on, empty passwords off ({' '.join(sshd.split())})",
+      "permitrootlogin yes" in sshd and "permitemptypasswords no" in sshd)
+
+
+def ssh_login(pw):
+    """Log in from the host through the forwarded port; True if it worked."""
+    try:
+        r = subprocess.run(
+            ["sshpass", "-p", pw, "ssh", "-o", "StrictHostKeyChecking=no",
+             "-o", "UserKnownHostsFile=/dev/null", "-o", "ConnectTimeout=30",
+             "-o", "PreferredAuthentications=password,keyboard-interactive",
+             "-o", "PubkeyAuthentication=no",
+             "-p", str(SSH_PORT), "root@127.0.0.1", "echo SSH_""OK"],
+            capture_output=True, text=True, timeout=180)
+    except subprocess.TimeoutExpired:
+        return False
+    return "SSH_OK" in r.stdout
+
+
+if subprocess.run(["sh", "-c", "command -v sshpass"], capture_output=True).returncode != 0:
+    print("SKIP ssh login from the host: sshpass is not installed")
+elif password:
+    check("ssh login as root with the password", ssh_login(password))
+else:
+    check("ssh login with the empty root password is refused", not ssh_login(""))
+
+# --- nand_install on nandsim
+if mode == "tmpfs" or os.environ.get("NAND_INSTALL_TEST") == "1":
+    # Partition sizes in erase blocks: boot 1M, u-boot 2M, env, script 512K,
+    # fpga 2.5M, kernel 16M; rootfs gets the rest (1868 blocks).
+    mtd = s.run("modprobe nandsim id_bytes=0x2c,0xda,0x90,0x95 parts=8,16,4,4,20,128 "
+                "&& cat /proc/mtd", timeout=120)
+    check(f"nandsim: 7 partitions ({len(re.findall(r'^mtd[0-9]+:', mtd, re.M))})",
+          len(re.findall(r"^mtd[0-9]+:", mtd, re.M)) == 7)
+    out = s.run("NAND_INSTALL_TEST_MTD='0 1 2 3 4 5 6' nand_install -y > /tmp/ni.log 2>&1; "
+                "echo RC=$?; tail -n 40 /tmp/ni.log", timeout=3000)
+    print("--- nand_install ---\n" + out)
+    check("nand_install -y finished (RC=0)", "RC=0" in out)
+    check("nand_install verified boot, u-boot, script and kernel",
+          all(f"{p}: verified" in out for p in ("boot", "u-boot", "script", "kernel")))
+    res = s.run("mkdir -p /tmp/chk && ubiattach -p /dev/mtd6 >/dev/null && "
+                "mount -t ubifs -o ro ubi0:rootfs /tmp/chk && "
+                "test -e /tmp/chk/sbin/init && test -x /tmp/chk/usr/sbin/nand_install && "
+                "head -n 1 /tmp/chk/etc/fstab && echo UBIFS_OK; "
+                "umount /tmp/chk; ubidetach -p /dev/mtd6", timeout=300)
+    check("NAND rootfs: UBIFS mounts, has the system and the NAND fstab",
+          "UBIFS_OK" in res and "ubi0:rootfs / ubifs" in res)
 s.run("sync")
 s.stop()   # hard stop, like pulling the power after sync
 
