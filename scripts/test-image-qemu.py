@@ -253,11 +253,12 @@ else:
     check("upper is tmpfs", "tmpfs" in upper)
 
 # --- SSH
-# Absolute path: since OpenSSH 9.8 sshd refuses to start from a relative one.
-# On failure the last lines of its output show up in the check message.
-sshd = s.run("out=$($(command -v sshd) -T 2>&1); "
-             "echo \"$out\" | grep -E '^(permitrootlogin|permitemptypasswords) ' || "
-             "echo \"$out\" | tail -n 3")
+# Newer OpenSSH (Alpine 3.25) prints the keywords of sshd -T in mixed case
+# (PermitRootLogin), older ones in lower case: match either. If neither line is
+# there, the last lines of sshd's output show up in the check message.
+sshd = s.run("out=$(sshd -T 2>&1); "
+             "echo \"$out\" | grep -iE '^(permitrootlogin|permitemptypasswords) ' || "
+             "echo \"$out\" | tail -n 3").lower()
 check(f"sshd: root password login on, empty passwords off ({' '.join(sshd.split())})",
       "permitrootlogin yes" in sshd and "permitemptypasswords no" in sshd)
 
