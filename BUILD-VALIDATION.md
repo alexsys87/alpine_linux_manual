@@ -59,6 +59,19 @@
 
 Найденные при запуске недочёты исправлены и описаны в [wiki/Antminer-S9-Kernel.md](wiki/Antminer-S9-Kernel.md). В тот же день Alpine установлен в NAND по [wiki/NAND-Install.md](wiki/NAND-Install.md) и загружен из неё: SPL и U-Boot из репозитория, `fit.itb`, корень на UBIFS, до приглашения входа.
 
+## Переход на Alpine 3.25 (7 декабря 2026)
+
+Репозиторий переведён с Alpine 3.20 (End-of-Life) на 3.25, ядро — с 6.6.155 на 6.6.164, GitHub Actions — на checkout v7, upload-artifact v7, download-artifact v8. Полный прогон `build-image-s9.yml` на ветке PR (run 47795726927) прошёл:
+
+- rootfs: `apk.static` взят из `apk-tools-static-3.0.11-r0` ветки v3.25, установлены `alpine-release 3.25.0-r0` и `apk-tools 3.0.11-r0`, 109 пакетов;
+- ядро `v6.6.164`: патч `0002` переложен на новый контекст `pl35x_nand_attach_chip()` (в 6.6.164 туда добавлены `dev_dbg()` и общие `read/write_page_raw`), сборка без суффикса `-dirty`;
+- U-Boot v2026.10 без изменений;
+- QEMU: 47 проверок PASS, 0 FAIL — оба режима (tmpfs и persistent), OpenRC без упавших служб, SSH (вход root по паролю, пустой пароль отклоняется), overlay, `nand_install` на nandsim и UBIFS в NAND, загрузка через SPL и U-Boot (autoboot, bitstream, distro, NAND).
+
+Исправлен тест: OpenSSH в 3.25 печатает ключи `sshd -T` в смешанном регистре (`PermitRootLogin yes`), тест теперь сравнивает без учёта регистра.
+
+**На самой плате S9 образ с Alpine 3.25 и ядром 6.6.164 ещё не запускался**: проверка на плате из раздела выше относится к релизу v1.0.0 (Alpine 3.20, ядро 6.6.155).
+
 ## Ограничения
 
 Кроме запуска на Antminer S9 (раздел выше): другие Zynq-платы, JTAG, Vivado/Vitis/XSA, настоящий vendor FSBL, конфигурация/переконфигурация PL и UIO на реальной периферии не проверялись. Bootgen-тест использовал **SPL ELF как суррогат FSBL**: это тест упаковки BIF, не готовый аппаратный FSBL-образ.
