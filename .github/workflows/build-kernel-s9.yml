@@ -38,3 +38,23 @@ jobs:
             kernel-build/out/fit.itb
             kernel-build/out/config
             kernel-build/out/modules.tar.gz
+
+      # EXTRA_MODULE_DIRS (drivers kept outside the repository): rebuild on the
+      # same tree with two test modules into another OUT, so the artifact above
+      # stays without them. consumer uses a symbol provider exports.
+      - name: Test building external modules (EXTRA_MODULE_DIRS)
+        run: |
+          T=kernel/antminer-s9/extmod-test
+          OUT="$RUNNER_TEMP/extmod" EXTRA_MODULE_DIRS="$T/provider $T/consumer" \
+            sh scripts/build-kernel-antminer-s9.sh
+          MODDIR=$(echo "$RUNNER_TEMP"/extmod/modules/lib/modules/*)
+          ls -l "$MODDIR/extra"
+          for m in s9_extmod_provider s9_extmod_consumer; do
+            grep -q "^extra/$m\.ko" "$MODDIR/modules.dep" || { echo "$m not in modules.dep" >&2; exit 1; }
+          done
+          # depmod resolved the dependency between the two external modules
+          grep -q '^extra/s9_extmod_consumer\.ko.*: extra/s9_extmod_provider\.ko' "$MODDIR/modules.dep"
+          # the kernel artifact has no external modules
+          if ls -d kernel-build/out/modules/lib/modules/*/extra 2>/dev/null; then
+            echo "external modules leaked into the kernel artifact" >&2; exit 1
+          fi

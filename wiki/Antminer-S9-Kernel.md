@@ -56,9 +56,51 @@ sudo apt-get install -y build-essential bc bison flex libssl-dev libelf-dev \
 sh scripts/build-kernel-antminer-s9.sh
 ```
 
-Скрипт `scripts/build-kernel-antminer-s9.sh` клонирует ядро (по умолчанию `v6.6.164`, меняется переменной `KERNEL_TAG`), копирует DTS, регистрирует его в `Makefile`, применяет `multi_v7_defconfig` и фрагмент `kernel/antminer-s9/antminer_s9.config`, затем собирает `zImage modules dtbs`. Результат — `kernel-build/out/`: `zImage`, `devicetree.dtb`, `fit.itb` (`zImage` + DTB, его собирает `scripts/make-fit-antminer-s9.sh`), `modules/`, `config`. Образ SD-карты и NAND грузят ядро только из `fit.itb` (`bootm`); `zImage` и `devicetree.dtb` отдельно нужны для запуска ядра в QEMU напрямую. В GitHub Actions то же делает workflow `build-kernel-s9.yml` (artifact `kernel-antminer-s9`).
+Скрипт `scripts/build-kernel-antminer-s9.sh` клонирует ядро (по умолчанию `v6.6.164`, меняется переменной `KERNEL_TAG`; свои драйверы вне репозитория добавляет `EXTRA_MODULE_DIRS`, см. [«Внешние модули»](#внешние-модули-драйверы-вне-репозитория)), копирует DTS, регистрирует его в `Makefile`, применяет `multi_v7_defconfig` и фрагмент `kernel/antminer-s9/antminer_s9.config`, затем собирает `zImage modules dtbs`. Результат — `kernel-build/out/`: `zImage`, `devicetree.dtb`, `fit.itb` (`zImage` + DTB, его собирает `scripts/make-fit-antminer-s9.sh`), `modules/`, `config`. Образ SD-карты и NAND грузят ядро только из `fit.itb` (`bootm`); `zImage` и `devicetree.dtb` отдельно нужны для запуска ядра в QEMU напрямую. В GitHub Actions то же делает workflow `build-kernel-s9.yml` (artifact `kernel-antminer-s9`).
 
 Собирается именно **`zImage`**, а не `uImage` или «сырой» `Image`: внутри `fit.itb` он лежит как `kernel_noload` и сам распаковывает ядро. Вручную `zImage` можно загрузить и командой `bootz` (`CONFIG_CMD_BOOTZ=y` в U-Boot для S9).
+
+## Внешние модули (драйверы вне репозитория)
+
+Свои драйверы можно собирать модулями против этого ядра, не добавляя их исходники в репозиторий. Каталоги с драйверами перечисляются в переменной `EXTRA_MODULE_DIRS` (через пробел, пути без пробелов); в каждом — `Kbuild` или `Makefile`:
+
+```make
+obj-m += foo.o
+foo-y := foo_main.o foo_hw.o
+```
+
+```bash
+EXTRA_MODULE_DIRS="$HOME/drivers/foo $HOME/drivers/bar" \
+    WORKDIR=$HOME/s9-build/kernel sh scripts/build-kernel-antminer-s9.sh
+```
+
+Скрипт собирает ядро как обычно, затем каждый каталог (`make M=<каталог> modules`) и ставит модули в `out/modules/lib/modules/<версия>/extra/` с `depmod`. Каталоги собираются по порядку, и каждый следующий видит символы, экспортированные предыдущими (`KBUILD_EXTRA_SYMBOLS`), — модуль, который использует функции другого, ставьте в списке после него. Скрипт проверяет, что `vermagic` каждого модуля совпадает с версией ядра, и останавливается, если ни один модуль не установился. Объектные файлы остаются в каталогах драйверов. Механизм проверяется в CI (`build-kernel-s9.yml`) на двух тестовых модулях из `kernel/antminer-s9/extmod-test/`; в artifact и образы они не попадают.
+
+Модуль загрузится только в ядро из того же дерева: тот же тег (`KERNEL_TAG`), те же патчи и тот же `.config`, то есть тот же коммит этого репозитория, из которого собрано ядро на плате. Лучше собирать одним компилятором и ядро, и модули: CI собирает на Ubuntu 24.04 (GCC 13), Ubuntu 22.04 даёт GCC 11. На 22.04 соберите ядро вместе с модулями и образ с этим ядром (ниже) либо используйте Ubuntu 24.04. Пакеты `gcc-*-plugin-dev` не ставьте: с ними ядро получит другие опции (`GCC_PLUGINS`), чем в CI.
+
+**WSL.** Работайте в файловой системе Linux (`~/...`), а не в `/mnt/c/...`: в дереве ядра есть файлы, различающиеся только регистром (`xt_TCPMSS.h` и `xt_tcpmss.h`), на NTFS дерево ломается, и сборка там намного медленнее. Пакеты для Ubuntu 22.04 — как в разделе «Сборка», плюс для образа `squashfs-tools cpio gzip mtools dosfstools e2fsprogs fdisk`.
+
+**Образ с драйверами.** `out/` — готовый `KERNEL_DIR` для `scripts/build-image-antminer-s9.sh`: `fit.itb` и `modules/` вместе с внешними модулями. Rootfs и загрузчик берутся из релиза: `alpine-zynq-rootfs.tar.gz` — файлом релиза, `BOOT.BIN` и `u-boot.img` — с FAT-раздела образа (раздел 1 начинается с сектора 8192, то есть со смещения 4194304 байт):
+
+```bash
+REPO=$HOME/alpine_linux_manual   # клон этого репозитория
+cd ~/s9-build                    # сюда скачаны alpine-zynq-s9.img.gz и alpine-zynq-rootfs.tar.gz
+gunzip -k alpine-zynq-s9.img.gz && mkdir -p uboot
+mcopy -i alpine-zynq-s9.img@@4194304 ::BOOT.BIN ::u-boot.img uboot/
+sudo env MODE=persistent OUT=$PWD/image ROOTFS_TAR=$PWD/alpine-zynq-rootfs.tar.gz \
+    KERNEL_DIR=$PWD/kernel/out UBOOT_DIR=$PWD/uboot \
+    sh "$REPO/scripts/build-image-antminer-s9.sh"
+```
+
+С этого образа `nand_install` переносит систему в NAND вместе с модулями. Образ с закрытыми драйверами — для себя; не выкладывайте его в публичные релизы.
+
+**Только модуль, на работающую плату** (для отладки): скопируйте `.ko` в `/lib/modules/$(uname -r)/extra/`, затем `depmod -a && modprobe foo`. После перезагрузки модуль останется в образе `persistent` (раздел 3) и в системе в NAND, в образе `tmpfs` пропадёт.
+
+**Загрузка при старте.** По `compatible` из Device Tree модуль загружает служба `hwdrivers` (mdev); иначе перечислите модули в `/etc/modules` (служба `modules` в уровне `boot`), параметры — в `/etc/modprobe.d/*.conf`. Драйвер IP-ядра в PL не должен обращаться к его регистрам, пока PL не сконфигурирована: если `system.bit` на карте может не оказаться, не загружайте такой модуль автоматически (`blacklist` в `/etc/modprobe.d/`) и подгружайте его своей службой после проверки `/sys/class/fpga_manager/fpga0/state` = `operating`.
+
+**Лицензия.** Модулю с `MODULE_LICENSE`, не совместимой с GPL, недоступны символы `EXPORT_SYMBOL_GPL` (многие API DT, regmap, DMA, `devm_*`): modpost остановит сборку.
+
+**Перенос драйверов с 5.15 на 6.6.** Частые изменения API: `class_create(THIS_MODULE, name)` → `class_create(name)` (6.4); `.probe_new` у I2C-драйверов → `.probe(struct i2c_client *)`; `PDE_DATA()` → `pde_data()` (5.17); изменение `vma->vm_flags` → `vm_flags_set()` (6.3); GPIO по номерам → `gpiod_*`.
 
 ## Установка
 

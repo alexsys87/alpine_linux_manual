@@ -1,2 +1,10 @@
 __pycache__/
 *.pyc
+# Out-of-tree module build output (EXTRA_MODULE_DIRS test modules)
+kernel/antminer-s9/extmod-test/**/*.o
+kernel/antminer-s9/extmod-test/**/*.ko
+kernel/antminer-s9/extmod-test/**/*.mod
+kernel/antminer-s9/extmod-test/**/*.mod.c
+kernel/antminer-s9/extmod-test/**/.*.cmd
+kernel/antminer-s9/extmod-test/**/Module.symvers
+kernel/antminer-s9/extmod-test/**/modules.order
