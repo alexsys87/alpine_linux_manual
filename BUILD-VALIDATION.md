@@ -72,6 +72,12 @@
 
 Добавлена сборка внешних модулей (драйверов вне репозитория) переменной `EXTRA_MODULE_DIRS` скрипта `build-kernel-antminer-s9.sh`. CI (`build-kernel-s9.yml`, run 47807300906) собрал два тестовых модуля из `kernel/antminer-s9/extmod-test/`: оба установлены в `lib/modules/6.6.164/extra` с vermagic `6.6.164 SMP mod_unload ARMv7 p2v8`, `depmod` записал зависимость consumer → provider (символ передан через `KBUILD_EXTRA_SYMBOLS`), в artifact ядра они не попали. Загрузка таких модулей на ядре в QEMU или на плате не проверялась.
 
+Свои патчи и опции ядра и U-Boot: `EXTRA_PATCH_DIRS` и `EXTRA_CONFIG` у `build-kernel-antminer-s9.sh` и `build-uboot-antminer-s9.sh`; каждый запуск возвращает дерево исходников к тегу. CI (`build-kernel-s9.yml`, run 47819607020): тестовый патч наложен после патчей платы, фрагмент включил `CONFIG_S9_EXTPATCH_TEST=m`, модуль `s9_extpatch_test.ko` собран (пересборка — 25 с) и установлен в отдельный `OUT`. В artifact его нет, а следующая сборка без патча вернула дерево к тегу: исходник и модуль пропали. U-Boot (`build-uboot-s9.yml`, run 47819607241): переменная из тестового патча и команда `time` из фрагмента есть в `u-boot.img` тестовой сборки и отсутствуют в artifact.
+
+Исправлены владельцы файлов в образе: архив модулей распаковывался прямо в rootfs, и `/`, `/lib` и модули получали uid пользователя, упаковавшего архив (1001 в CI). Теперь копируется только `lib/modules` с владельцем root, тест проверяет владельцев. Полный прогон `build-image-s9.yml` (run 47821128063): 49 проверок PASS, 0 FAIL, в обоих режимах `/`, `/lib`, `/lib/modules` — `0:0`.
+
+Сборка одной командой (`scripts/build-all-antminer-s9.sh`, workflow `build-all-s9.yml`, run 47821072753) на `ubuntu-22.04`, как в WSL. Сначала `--install-deps`: пакеты через apt, кросс-компилятор GCC 11.4. Затем одной командой U-Boot (`BOOT.BIN` 122 700 байт), ядро 6.6.164 (`fit.itb` 11 339 452 байт), rootfs Alpine 3.25 (`apk-tools-static-3.0.11-r0`) и образ `alpine-zynq-s9-persistent.img` (224 МиБ); всё вместе — 24 минуты на 4-ядерном раннере GitHub. Образ в QEMU (`test-image-qemu.py`, persistent, пароль из `ROOT_PASSWORD_HASH`): 20 проверок PASS, 0 FAIL, включая вход по SSH и сохранение файла после перезагрузки.
+
 **На самой плате S9 образ с Alpine 3.25 и ядром 6.6.164 ещё не запускался**: проверка на плате из раздела выше относится к релизу v1.0.0 (Alpine 3.20, ядро 6.6.155).
 
 ## Ограничения

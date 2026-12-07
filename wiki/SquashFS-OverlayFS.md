@@ -342,7 +342,7 @@ KERNEL_EXTRA_PATCH_DIRS="$HOME/s9-patches" KERNEL_EXTRA_CONFIG="$HOME/s9-patches
 
 **WSL.** Собирайте в файловой системе Linux (`~/...`): на диске Windows (`/mnt/c/...`) дерево ядра ломается, и скрипт откажется там работать. ARM-программы в chroot исполняются через `binfmt_misc` и `qemu-arm-static`; без systemd в WSL регистрация пропадает после перезапуска WSL, и скрипт сам включает её снова (`update-binfmts --enable qemu-arm`). Картридер WSL обычно не видит: скопируйте образ в Windows (`cp s9-build/alpine-zynq-s9-persistent.img /mnt/c/Users/<пользователь>/`) и запишите balenaEtcher или Rufus. В Linux — `sudo dd if=s9-build/alpine-zynq-s9-persistent.img of=/dev/sdX bs=4M conv=fsync status=progress` (устройство проверьте через `lsblk`).
 
-Проверить образ без платы: `sh scripts/run-image-qemu.sh s9-build/alpine-zynq-s9-persistent.img` (ниже). В CI этот путь проверяет workflow `build-all-s9.yml` на Ubuntu 22.04: пакеты через `--install-deps`, сборка одной командой, затем образ загружается в QEMU (`test-image-qemu.py`).
+Проверить образ без платы: `sh scripts/run-image-qemu.sh s9-build/alpine-zynq-s9-persistent.img` (ниже). В CI этот путь проверяет workflow `build-all-s9.yml` на Ubuntu 22.04: пакеты через `--install-deps`, сборка одной командой, затем образ загружается в QEMU (`test-image-qemu.py`). Первый прогон (2026-12-07): всё собрано за 24 минуты на 4-ядерном раннере GitHub (GCC 11.4), в QEMU 20 проверок из 20, включая вход по SSH.
 
 ### Запуск образа в QEMU без платы
 
