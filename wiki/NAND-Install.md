@@ -12,7 +12,7 @@ nand_install
 
 Он находит разделы NAND по именам из `/proc/mtd` и проверяет их размеры по раскладке ниже. Файлы для записи берёт с FAT-раздела карты (`/boot`). Затем показывает, что куда запишет, и ждёт `yes`. После подтверждения:
 1. Записывает `BOOT.BIN`, `u-boot.img`, `boot-nand.scr` и `fit.itb`, перечитывает каждый раздел и сравнивает с файлом.
-2. Стирает `env` и `fpga`.
+2. Стирает `env` и `fpga`. При первой загрузке из NAND `boot-nand.scr` сохранит в `env` окружение с новым MAC-адресом ([U-Boot для S9](Antminer-S9-U-Boot.md#mac-адрес)).
 3. Форматирует `rootfs` в UBI (`ubiformat` сохраняет счётчики стираний), создаёт том `rootfs` и копирует в UBIFS работающую систему с `fstab` для NAND.
 
 Потом поставьте перемычку на NAND и выньте карту. Если вставлена карта с образом, загрузка идёт с неё.
@@ -55,6 +55,7 @@ nand_install
 3. U-Boot берёт окружение из `0x300000`. Если раздел стёрт, U-Boot пишет `*** Warning - bad CRC, using default environment` и работает с окружением по умолчанию — это нормально. Затем `bootcmd` (`run distro_bootcmd`) перебирает `boot_targets`: `jtag mmc0 mmc1 nand pxe dhcp`. **SD-карта идёт раньше NAND**: если в слоте карта с образом Alpine, загрузится она.
 4. `bootcmd_nand`: `nand read ${scriptaddr} 0x380000 0x40000`, затем `source` — выполняется `boot-nand.scr`:
    - останавливает watchdog U-Boot (`wdstop`); дальше его кормит служба `hw-watchdog` в Alpine;
+   - при первой загрузке (нет переменной `ethaddr_saved`) сохраняет окружение в раздел `env` (`saveenv`), чтобы случайный MAC-адрес, выбранный U-Boot, остался прежним и в следующих загрузках ([U-Boot для S9](Antminer-S9-U-Boot.md#mac-адрес));
    - `nboot 0x2000000 0 0x400000`: если в `fpga` есть образ битстрима, он загружается командой `fpga loadmk`; если раздел пуст, PL остаётся ненастроенным, и загрузка идёт дальше;
    - `nboot 0x6000000 0 0x680000`, затем `bootm 0x6000000` — загружает `fit.itb`. `nboot` читает ровно размер образа из его заголовка, обходя плохие блоки;
    - параметры ядра: `console=ttyPS0,115200 earlycon ubi.mtd=rootfs root=ubi0:rootfs rootfstype=ubifs rw rootwait ${bootargs_extra}`.
@@ -192,7 +193,7 @@ VFS: Mounted root (ubifs filesystem) ...
 |---|---|
 | Сборка U-Boot v2026.10 с патчами (`scripts/build-uboot-antminer-s9.sh`) | SPL с драйвером NAND: `spl/boot.bin` 122 420 байт, меньше блока NAND (скрипт это проверяет). В DT SPL есть `memory-controller@e000e000` и `nand-controller@0,0`. В окружении по умолчанию: `script_offset_f=0x380000`, `script_size_f=0x40000` |
 | `scripts/test-uboot-qemu.py`, сценарий `spl` | SPL стартует, загружает `u-boot.img` с SD-карты и запускает его (первая версия патча, упавшая на плате с `### ERROR ### Please RESET the board ###`, на этом тесте падает так же) |
-| `scripts/test-uboot-qemu.py`, сценарий `nand` (QEMU без NAND) | окружение по умолчанию и `bootcmd_nand`, команда `fpga loadmk`, `boot-nand.scr` — корректный образ скрипта; `fit.itb` загружается через `bootm` с `0x6000000`, OpenRC стартует |
+| `scripts/test-uboot-qemu.py`, сценарий `nand` (QEMU без NAND) | окружение по умолчанию и `bootcmd_nand`, команда `fpga loadmk`, `boot-nand.scr` — корректный образ скрипта, выполняется до конца и при первой загрузке сохраняет окружение с MAC-адресом; `fit.itb` загружается через `bootm` с `0x6000000`, OpenRC стартует |
 | `scripts/test-image-qemu.py` | в DTB on-die ECC и разделы из таблицы выше |
 | Сборка `fit.itb` | ядро (gzip) + DTB, `kernel_noload`, размер проверяется при сборке |
 | NAND на плате (2026-12-06), прежнее содержимое | таблица плохих блоков найдена, чтение и `nanddump` без неисправленных ошибок ECC, UBI подключается с подстраницей 512 |

@@ -5,7 +5,10 @@ test-image-qemu.py hands the kernel to QEMU directly; this test instead starts
 the S9 U-Boot (u-boot-qemu-test.elf, see build-uboot-antminer-s9.sh) and lets it
 boot the image, so boot.scr, the load addresses and the bootm hand-off of
 fit.itb (zImage + DTB) are exercised. QEMU runs U-Boot proper (no SPL, no DDR init) and cannot report
-an SD boot mode, so the test build keeps its environment "nowhere" (defaults).
+an SD boot mode; the test build (uboot/antminer-s9/qemu-test/u-boot-qemu.patch)
+keeps its environment in uboot.env on the card's FAT partition, as on an SD
+boot of the board, and has its PHY at QEMU's MDIO address 7. Every scenario
+starts from a fresh copy of the image, so with the default environment.
 
 Scenarios:
   autoboot nothing is typed: the default bootcmd (run distro_bootcmd, set by
@@ -18,11 +21,18 @@ Scenarios:
            U-Boot patches (script_offset_f/script_size_f, used by bootcmd_nand)
            and "fpga loadmk"; boot-nand.scr from the SD card is a valid script
            image and runs to its end (both nboot calls fail without NAND, so
-           it must report no bitstream and a failed kernel load); fit.itb is
+           it must save the environment with the MAC address once, report no
+           bitstream and a failed kernel load); fit.itb is
            booted the way boot-nand.scr boots it ("bootm" of
            the FIT at 0x6000000: zImage + dtb), with uInitrd added so the SD
            image's root is found (boot.scr does the same from the SD card).
            The test ends once OpenRC starts
+  mac      the MAC address is kept: on the first start U-Boot makes up a random
+           MAC address and boot.scr saves the environment once (saveenv into
+           uboot.env); QEMU is then started again on the same card: U-Boot
+           must take ethaddr from uboot.env (no new random address),
+           boot.scr must not save again, and Linux must have the same address
+           on eth0 (bootm passes it in the DTB)
 
 QEMU's GEM answers MDIO only at PHY address 7 (see test-image-qemu.py): boot an
 image whose fit.itb carries a DTB with the PHY moved there (make-fit-antminer-s9.sh,
@@ -103,15 +113,28 @@ if scenario == "spl":
     load = ["-device", f"loader,file={uboot},addr=0x0,force-raw=on,cpu-num=0"]
 else:
     load = ["-kernel", uboot]
-proc = subprocess.Popen(
-    ["qemu-system-arm", "-M", "xilinx-zynq-a9", "-m", "512", *load,
-     "-drive", f"if=sd,format=raw,file={card}",
-     "-nic", "user,model=cadence_gem",
-     "-display", "none", "-monitor", "none",
-     "-serial", "null", "-serial", "stdio"],   # ttyPS0 / U-Boot console is UART1
-    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-os.set_blocking(proc.stdout.fileno(), False)
+proc = None
 buf = bytearray()
+earlier = ""    # console output of earlier starts (scenario mac)
+
+
+def start():
+    """Power on: a new QEMU on the same card (what U-Boot saved stays)."""
+    global proc, buf, earlier
+    if proc:
+        proc.kill()
+        proc.wait()
+        pump(0)
+        earlier += text() + "\n===== power cycle =====\n"
+    proc = subprocess.Popen(
+        ["qemu-system-arm", "-M", "xilinx-zynq-a9", "-m", "512", *load,
+         "-drive", f"if=sd,format=raw,file={card}",
+         "-nic", "user,model=cadence_gem",
+         "-display", "none", "-monitor", "none",
+         "-serial", "null", "-serial", "stdio"],   # ttyPS0 / U-Boot console is UART1
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    os.set_blocking(proc.stdout.fileno(), False)
+    buf = bytearray()
 
 
 def text():
@@ -122,10 +145,13 @@ def pump(wait=0.2):
     time.sleep(wait)
     try:
         data = proc.stdout.read()
-    except BlockingIOError:
+    except (BlockingIOError, ValueError):
         data = None
     if data:
         buf.extend(data)
+
+
+start()
 
 
 def wait_for(pattern, timeout, since=0):
@@ -154,7 +180,7 @@ def finish(ok, msg):
     proc.wait()
     pump(0)
     with open(log_path, "w") as f:
-        f.write(text())
+        f.write(earlier + text())
     os.unlink(card)
     if not ok:
         print(text()[-3000:])
@@ -174,9 +200,32 @@ if scenario == "spl":
         finish(False, "SPL did not start U-Boot proper from the SD card")
     finish(True, "SPL started, loaded u-boot.img from the SD card and started it")
 
+mac = None
+if scenario == "mac":
+    # First start of a fresh card: no uboot.env yet, so U-Boot makes up a
+    # MAC address; boot.scr saves the environment with it (saveenv) once.
+    m = wait_for(r"using random MAC address - ([0-9a-f:]{17})", 60)
+    if not m:
+        finish(False, "first start: no random MAC address (CONFIG_NET_RANDOM_ETHADDR?)")
+    mac = m.group(1)
+    m = wait_for(r"(?m)^boot\.scr: (MAC address saved|saveenv failed.*)\r?$", 120, m.end())
+    if not m or not m.group(1).startswith("MAC address saved"):
+        finish(False, "first boot: boot.scr did not save the MAC address")
+    m = wait_for(r"(?m)^(Starting kernel|boot\.scr: loading or booting)", 120, m.end())
+    if not m or m.group(1) != "Starting kernel":
+        finish(False, "first boot: no kernel start after saving the MAC address")
+    start()   # power cycle
+
 m = wait_for(r"Hit any key to stop autoboot", 60)
 if not m:
     finish(False, "no autoboot countdown (default environment without bootcmd?)")
+if scenario == "mac":
+    t = text()
+    if "random MAC address" in t:
+        finish(False, "second start: U-Boot made up a new MAC address, "
+                      "the saved environment was not used")
+    if "Loading Environment from FAT... OK" not in t:
+        finish(False, "second start: environment not loaded from uboot.env")
 
 if scenario == "bitstream":
     m = wait_for(r"(?m)^(Starting kernel|boot\.scr: loading or booting)", 180, m.end())
@@ -241,7 +290,10 @@ if scenario == "nand":
     if not e:
         finish(False, "boot-nand.scr did not run to its end without NAND")
     t = text()
-    for need in ("Booting Alpine from NAND", "boot-nand.scr: no bitstream in fpga"):
+    # The default environment has no ethaddr_saved: the script saves the
+    # environment once with the MAC address (here into uboot.env on the card).
+    for need in ("Booting Alpine from NAND", "boot-nand.scr: MAC address saved",
+                 "boot-nand.scr: no bitstream in fpga"):
         if need not in t:
             finish(False, f"boot-nand.scr output lacks: {need}")
     if "Unknown command" in t or "syntax error" in t:
@@ -266,6 +318,13 @@ if scenario == "nand":
     finish(ok, "NAND env, boot-nand.scr image, fit.itb booted by bootm at 0x6000000, "
                "OpenRC started" if ok
            else "kernel started, but not with the S9 dtb from the FIT")
+elif scenario == "mac":
+    send("printenv ethaddr\n")
+    e = wait_for(r"ethaddr=([0-9a-f:]{17})", 30, m.end())
+    if not e or e.group(1) != mac:
+        finish(False, f"second start: ethaddr is not the saved {mac}")
+    m = e
+    send("boot\n")
 elif scenario == "distro":
     send("boot\n")
 else:
@@ -295,4 +354,13 @@ mm = wait_for(r"MEM=(\d+)END", 30, r.end())
 if not mm:
     finish(False, "no MemTotal")
 mem = int(mm.group(1))
+if scenario == "mac":
+    if "boot.scr: first boot" in text():
+        finish(False, "second boot: boot.scr saved the environment again")
+    send("echo MA\"C=\"$(cat /sys/class/net/eth0/address)END\n")
+    e = wait_for(r"MAC=([0-9a-f:]*)END", 30, mm.end())
+    if not e or e.group(1) != mac:
+        finish(False, f"Linux eth0 has {e.group(1) if e else '?'}, not the saved {mac}")
+    finish(True, f"MAC address {mac} saved by boot.scr on the first boot, "
+                 "the same in U-Boot and in Linux (eth0) after a power cycle")
 finish(mem <= 524288, f"kernel started by boot.scr, root shell, MemTotal {mem} kB")

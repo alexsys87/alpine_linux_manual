@@ -109,7 +109,10 @@ echo ">>> Done (U-Boot $RELEASE): $OUT/BOOT.BIN ($SPL_SIZE bytes) and $OUT/u-boo
 # (none of them for the board):
 # - u-boot-qemu-test.elf: QEMU's xilinx-zynq-a9 reports no SD/NAND boot mode,
 #   so env_init() finds no environment location and U-Boot stops; this build
-#   adds ENV_IS_NOWHERE (default environment) and never saves its environment.
+#   applies uboot/antminer-s9/qemu-test/u-boot-qemu.patch: the environment is
+#   uboot.env on the FAT partition of the card, as on an SD boot of the board
+#   (boot.scr saves the MAC address there), and the PHY is at QEMU's MDIO
+#   address 7, so U-Boot has eth0. The patch is reverted afterwards.
 # - spl-qemu-test.bin: the board's SPL (same config and patches) with
 #   uboot/antminer-s9/qemu-test/spl-qemu.patch on top: no ps7_init (QEMU has
 #   no DDR controller model) and SD boot whatever the boot mode register says.
@@ -123,9 +126,10 @@ if [ "${QEMU_TEST_ELF:-0}" = 1 ]; then
     git apply -R "$QEMU_PATCH"
     echo ">>> QEMU test build: $OUT/spl-qemu-test.bin"
 
-    scripts/config --enable ENV_IS_NOWHERE
-    make olddefconfig
+    ENV_PATCH="$BOARD_DIR/qemu-test/u-boot-qemu.patch"
+    git apply "$ENV_PATCH"
     make -j"$(nproc)" u-boot.elf
     cp u-boot.elf "$OUT/u-boot-qemu-test.elf"
+    git apply -R "$ENV_PATCH"
     echo ">>> QEMU test build: $OUT/u-boot-qemu-test.elf"
 fi

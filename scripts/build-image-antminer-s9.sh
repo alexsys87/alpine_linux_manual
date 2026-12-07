@@ -195,6 +195,14 @@ echo ">>> 4/6 boot.scr, boot-nand.scr"
 # (defined in the S9 environment) stops it until Linux takes it over.
 # bootargs_extra (unset by default) appends kernel parameters without rebuilding
 # the image: setenv bootargs_extra ...; saveenv at the U-Boot prompt.
+# MAC address: the S9 has no stored MAC, so U-Boot makes up a random one at
+# every start (CONFIG_NET_RANDOM_ETHADDR, "using random MAC address") and puts
+# it in ethaddr; bootm passes it to Linux in the DTB. On the first boot the
+# script saves the environment once (saveenv: uboot.env on the FAT partition,
+# or the NAND "env" partition for boot-nand.scr), with ethaddr_saved=1 as the
+# marker; later boots read ethaddr from the saved environment and keep the
+# address. saveenv stores the whole environment: a newer U-Boot's default
+# environment only applies after "env default -a" (wiki/Antminer-S9-U-Boot.md).
 # Bitstream: if the FAT partition holds system.bit (a Vivado .bit file), it is
 # loaded into the PL with "fpga loadb" before the kernel. No system.bit: the PL
 # stays unconfigured; a failed load is reported and the boot goes on.
@@ -202,6 +210,7 @@ cat > "$WORK/boot.cmd" <<CMD
 echo Booting Alpine (SquashFS + OverlayFS, $MODE)
 if test -z "\${devtype}"; then setenv devtype mmc; setenv devnum 0; setenv distro_bootpart 1; fi
 if env exists wdstop; then run wdstop; fi
+if test -n "\${ethaddr}" && test -z "\${ethaddr_saved}"; then setenv ethaddr_saved 1; echo boot.scr: first boot, saving MAC address \${ethaddr} in the environment; if saveenv; then echo boot.scr: MAC address saved; else setenv ethaddr_saved; echo boot.scr: saveenv failed, the MAC address changes at every boot; fi; fi
 if test -e \${devtype} \${devnum}:\${distro_bootpart} system.bit; then echo boot.scr: loading the bitstream system.bit; if load \${devtype} \${devnum}:\${distro_bootpart} 0x2000000 system.bit && fpga loadb 0 0x2000000 \${filesize}; then echo boot.scr: system.bit loaded into the PL; else echo boot.scr: loading system.bit failed, booting without it; fi; fi
 setenv bootargs console=$CONSOLE earlycon \${bootargs_extra}
 if load \${devtype} \${devnum}:\${distro_bootpart} 0x6000000 fit.itb && load \${devtype} \${devnum}:\${distro_bootpart} 0x5000000 uInitrd; then bootm 0x6000000 0x5000000; fi
@@ -221,6 +230,7 @@ mkimage -A arm -O linux -T script -C none -n "boot" -d "$WORK/boot.cmd" "$WORK/b
 cat > "$WORK/boot-nand.cmd" <<CMD
 echo Booting Alpine from NAND (UBIFS root)
 if env exists wdstop; then run wdstop; fi
+if test -n "\${ethaddr}" && test -z "\${ethaddr_saved}"; then setenv ethaddr_saved 1; echo boot-nand.scr: first boot, saving MAC address \${ethaddr} in the environment; if saveenv; then echo boot-nand.scr: MAC address saved; else setenv ethaddr_saved; echo boot-nand.scr: saveenv failed, the MAC address changes at every boot; fi; fi
 if nboot 0x2000000 0 0x400000; then fpga loadmk 0 0x2000000 || echo boot-nand.scr: loading the bitstream failed; else echo boot-nand.scr: no bitstream in fpga, the PL stays unconfigured; fi
 setenv bootargs console=$CONSOLE earlycon ubi.mtd=rootfs root=ubi0:rootfs rootfstype=ubifs rw rootwait \${bootargs_extra}
 if nboot 0x6000000 0 0x680000; then bootm 0x6000000; fi

@@ -28,6 +28,7 @@
 | Загрузка из NAND на плате | **проверено** (2026-12-06): SPL из NAND → `u-boot.img` из NAND → `boot-nand.scr` → `fit.itb` → Alpine с корнем на UBIFS до приглашения входа (подробнее в [Установке Alpine в NAND](NAND-Install.md#что-проверено)). Ошибки трёх первых версий SPL на плате нашлись по отладочному выводу. Первая: нет класса MTD, SPL падал до баннера. Вторая: нет трансляции адресов, база NAND `0x0`, зависание. Третья: вызов пустого `mtd->_read`, перезапуск SPL. Все три исправлены в патче `0001` |
 | Запуск на самой плате S9 | **проверено** на релизе v1.0.0 (Alpine 3.20, ядро 6.6.155; U-Boot тот же v2026.10), первый запуск — 2026-12-06, управляющая плата S9, Micron MT29F2G08ABAEAWP: образ `alpine-zynq-s9-persistent.img` из CI целиком, без замены файлов — mainline SPL 2026.10 (`Trying to boot from MMC1`) → U-Boot 2026.10 (`DRAM: 512 MiB`, автозагрузка, distro boot нашёл `boot.scr`) → ядро 6.6.155 (видит 512 МиБ, `cpufreq` 666 МГц без ошибок) → SquashFS + OverlayFS (ext4 на `mmcblk0p3`) → OpenRC → вход root без пароля на `ttyPS0`. Найденные при этом недочёты (NAND, `sysctl`, суффикс `-dirty`) исправлены после этого запуска |
 | Запуск сборки с Alpine 3.25 на плате S9 | Сборка с Alpine 3.25 и ядром 6.6.164 **проверена на плате** 2026-12-07: образ `alpine-zynq-s9-persistent.img` из CI (`build-image-s9.yml`, run 47821128063) целиком — SPL 2026.10 (`Trying to boot from MMC1`) → U-Boot (`DRAM: ECC disabled 512 MiB`, `NAND: 256 MiB`, автозагрузка, distro boot нашёл `boot.scr`) → `fit.itb` (хеши crc32 и sha1 сошлись) и `uInitrd`, `bootm` → ядро 6.6.164 (`Memory: 407828K/524284K`, `cpufreq` 666 МГц, NAND: таблица плохих блоков найдена, 7 разделов) → SquashFS + OverlayFS (ext4 на `mmcblk0p3`) → OpenRC (ни одна служба не упала: `hw-watchdog`, сеть по DHCP, `chronyd`, `sshd`) → вход root без пароля на `ttyPS0`. С этой сборкой не проверялись установка в NAND и загрузка из неё, битстрим и внешние модули. В баннерах SPL и U-Boot этой сборки была версия `2026.10-dirty`, после неё исправлено. |
+| Сохранение MAC-адреса (`boot.scr`, `boot-nand.scr`) | в QEMU (`test-uboot-qemu.py`, сценарии `mac` и `nand`, 2026-12-07): при первой загрузке случайный адрес сохраняется `saveenv` в `uboot.env`, после повторного запуска на той же карте тот же адрес в U-Boot и у `eth0` в Linux, см. [«MAC-адрес»](#mac-адрес). На плате не проверялось |
 
 ## Сборка
 
@@ -68,13 +69,42 @@ EXTRA_PATCH_DIRS="$HOME/s9-uboot-patches" EXTRA_CONFIG="$HOME/s9-uboot-patches/e
 
 ## Тестовая сборка для QEMU
 
-`QEMU_TEST_ELF=1 sh scripts/build-uboot-antminer-s9.sh` дополнительно собирает `spl-qemu-test.bin` — SPL платы с патчем `uboot/antminer-s9/qemu-test/spl-qemu.patch`: без `ps7_init` (у QEMU нет модели контроллера DDR) и с загрузкой с SD при любом режиме загрузки. По нему сценарий `spl` проверяет, что SPL стартует и загружает `u-boot.img`. Ещё собирается `u-boot-qemu-test.elf` — тот же U-Boot с `CONFIG_ENV_IS_NOWHERE=y`. Он нужен только `scripts/test-uboot-qemu.py`: QEMU запускает U-Boot proper без SPL и не сообщает режим загрузки с SD, из-за чего штатная сборка останавливается на `initcall env_init() failed`. На плату эту сборку не ставить: она не сохраняет окружение. В CI она собирается всегда и лежит в artifact `uboot-antminer-s9`.
+`QEMU_TEST_ELF=1 sh scripts/build-uboot-antminer-s9.sh` дополнительно собирает `spl-qemu-test.bin` — SPL платы с патчем `uboot/antminer-s9/qemu-test/spl-qemu.patch`: без `ps7_init` (у QEMU нет модели контроллера DDR) и с загрузкой с SD при любом режиме загрузки. По нему сценарий `spl` проверяет, что SPL стартует и загружает `u-boot.img`. Ещё собирается `u-boot-qemu-test.elf` — тот же U-Boot с патчем `uboot/antminer-s9/qemu-test/u-boot-qemu.patch`. Он нужен только `scripts/test-uboot-qemu.py`. QEMU запускает U-Boot proper без SPL и сообщает режим загрузки QSPI, для которого у S9 нет места окружения, поэтому штатная сборка останавливается на `initcall env_init() failed`. Патч хранит окружение в `uboot.env` на FAT-разделе карты, как при загрузке платы с SD. Ещё он переносит PHY на адрес MDIO 7: модель GEM в QEMU отвечает только на нём, иначе у U-Boot нет `eth0`. На плату эту сборку не ставить: там PHY на адресе 1, и сеть в U-Boot не заработает. В CI она собирается всегда и лежит в artifact `uboot-antminer-s9`.
 
 ## Автозагрузка (`bootcmd`)
 
 В mainline `bitmain_antminer_s9_defconfig` выключен `CONFIG_USE_BOOTCOMMAND`, поэтому во встроенном окружении нет `bootcmd`: на SD-карте без сохранённого окружения U-Boot не начинает отсчёт и останавливается на `antminer>`. Скрипт сборки после defconfig включает `CONFIG_USE_BOOTCOMMAND` с `CONFIG_BOOTCOMMAND="run distro_bootcmd"` (и проверяет, что значение попало в `.config`): distro boot находит `boot.scr` на SD-карте, а без загрузочной SD-карты выполняет скрипт загрузки из NAND (`bootcmd_nand`). Проверяется в QEMU сценарием `autoboot` из `scripts/test-uboot-qemu.py`; сборка без этой правки на той же проверке до отсчёта не доходит.
 
-Если на карте уже лежит `uboot.env` от старой сборки (сохранённый `saveenv`), он важнее встроенного окружения. Сбросить: `env default -a; saveenv`.
+Если на карте уже лежит `uboot.env` от старой сборки (сохранённый `saveenv`), он важнее встроенного окружения. `boot.scr` создаёт этот файл при первой загрузке, когда сохраняет MAC-адрес. Сброс с сохранением адреса описан в разделе [«MAC-адрес»](#mac-адрес).
+
+## MAC-адрес
+
+У S9 нет микросхемы с MAC-адресом, а в окружении U-Boot по умолчанию нет `ethaddr`. Поэтому U-Boot при каждом старте придумывает случайный адрес (`CONFIG_NET_RANDOM_ETHADDR`), в консоли это `Warning: ethernet@e000b000 (eth0) using random MAC address - ...`. Адрес попадает в переменную `ethaddr`, а `bootm` передаёт его ядру в DTB (`local-mac-address` узла с алиасом `ethernet0`), так что у Linux тот же адрес. Пока он не сохранён, при каждой загрузке адрес новый, и DHCP-сервер выдаёт плате новый IP.
+
+`boot.scr` и `boot-nand.scr` сохраняют адрес сами. Если `ethaddr` задан, а переменной `ethaddr_saved` нет, скрипт выставляет `ethaddr_saved=1` и выполняет `saveenv`, до загрузки битстрима и ядра:
+
+```
+boot.scr: first boot, saving MAC address 36:e9:17:a4:b8:44 in the environment
+Saving Environment to FAT... OK
+boot.scr: MAC address saved
+```
+
+При следующих загрузках U-Boot берёт `ethaddr` из сохранённого окружения: предупреждения о случайном адресе нет, и скрипт ничего не сохраняет. Где лежит окружение:
+
+- при загрузке с SD-карты — файл `uboot.env` на FAT-разделе карты, в обоих вариантах образа. В `tmpfs` это тоже так: запись `uboot.env` — единственное, что U-Boot пишет на карту;
+- при загрузке из NAND — раздел `env` (`0x300000`).
+
+Это два разных окружения, поэтому с карты и из NAND плата получает разные адреса. `nand_install` стирает раздел `env`, и при первой загрузке из NAND сохраняется новый адрес. Новая запись образа на карту тоже удаляет `uboot.env`, и адрес меняется. Свой адрес (например, прежний) задаётся в консоли U-Boot:
+
+```
+setenv ethaddr 02:12:34:56:78:9a; setenv ethaddr_saved 1; saveenv
+```
+
+У своего адреса первый байт должен быть чётным (младший бит — признак группового адреса). Установленный второй бит, как в `02`, означает локально назначенный адрес, такие же выдаёт U-Boot.
+
+`saveenv` сохраняет всё окружение, а не только `ethaddr`. Если потом заменить `BOOT.BIN` и `u-boot.img` новой сборкой, её окружение по умолчанию не применится, пока на карте лежит старый `uboot.env`. Сброс с сохранением адреса: посмотрите адрес (`printenv ethaddr`), затем `env default -a; setenv ethaddr <адрес>; setenv ethaddr_saved 1; saveenv`. Если `saveenv` не сработал, скрипт пишет `saveenv failed, the MAC address changes at every boot`, снимает метку и грузит систему дальше; адрес остаётся случайным.
+
+Проверено в QEMU сценарием `mac` из `scripts/test-uboot-qemu.py`. Первый старт со свежей картой: случайный адрес и `saveenv`. Затем QEMU запускается снова на той же карте: U-Boot читает `uboot.env`, нового случайного адреса нет, `ethaddr` прежний, скрипт больше не сохраняет, у `eth0` в Linux тот же адрес. Сценарий `nand` проверяет, что `boot-nand.scr` сохраняет окружение так же (в QEMU — в `uboot.env`, NAND там нет). На плате сохранение адреса ещё не проверялось.
 
 ## Свой `BOOT.BIN` + U-Boot из репозитория
 
