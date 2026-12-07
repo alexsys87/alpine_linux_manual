@@ -30,6 +30,7 @@ gunzip -c alpine-zynq-s9.img.gz | sudo dd of=/dev/sdX bs=4M conv=fsync status=pr
 
 - **Консоль (UART):** пользователь `root`, пароль пустой.
 - **SSH:** вход root по паролю разрешён, но пустой пароль sshd не принимает. Сначала задайте пароль в консоли командой `passwd`, затем `ssh root@<адрес платы>`. Адрес плата получает по DHCP: `ip addr show eth0`.
+- **SSH и образ `tmpfs`:** ключи SSH-хоста создаются заново при каждой загрузке, и после перезагрузки платы клиент пишет `REMOTE HOST IDENTIFICATION HAS CHANGED`. Удалите старый ключ (`ssh-keygen -R <адрес платы>`) и подключитесь снова. Постоянные ключи — в основном образе `alpine-zynq-s9.img.gz`.
 
 ## MAC-адрес
 

@@ -22,7 +22,7 @@ Workflow [`.github/workflows/build-rootfs.yml`](../.github/workflows/build-rootf
 
 | Что | Зачем |
 |---|---|
-| `swclock` вместо `hwclock` в уровне `boot` | на S9 нет RTC: `hwclock` падает при каждой загрузке (`Cannot access the Hardware Clock`); `swclock` восстанавливает время по метке последнего выключения, дальше его уточняет `chronyd` |
+| `swclock` вместо `hwclock` в уровне `boot` | на S9 нет RTC: `hwclock` падает при каждой загрузке (`Cannot access the Hardware Clock`); `swclock` восстанавливает время по метке последнего выключения, дальше его уточняет `chronyd`. В образе S9 часы ещё раньше выставляет initramfs: не раньше сборки образа и последней работы платы, иначе OpenRC пишет `clock skew detected` ([«SquashFS + OverlayFS», раздел 14](SquashFS-OverlayFS.md#14-готовый-образ-для-antminer-s9-скрипт-и-ci)) |
 | `/boot` в `fstab` с `noauto` | FAT-раздел нужен только загрузчику; ядро без `vfat` иначе давало ошибку `localmount` при каждой загрузке. Смонтировать вручную: `mount /boot` |
 | служба `hw-watchdog` в уровне `boot` | U-Boot S9 запускает аппаратный watchdog (`WDT: Started watchdog@f8005000 without servicing (200s timeout)`), и без «кормления» плата перезагружается. Служба запускает `busybox watchdog` (`-T 60 -t 10`, настройки в `/etc/conf.d/hw-watchdog`); если `/dev/watchdog` нет, она только предупреждает и не валит загрузку. При чистой остановке watchdog получает magic close и выключается |
 | пустой пароль root (`ROOT_PASSWORD_EMPTY=1`, по умолчанию) | вход с консоли `ttyPS0` сразу, пароль задаётся на плате командой `passwd`. По SSH так не войти: sshd в Alpine не принимает пустые пароли и не пускает root по паролю. `ROOT_PASSWORD_EMPTY=0` оставляет root заблокированным, как в Alpine по умолчанию |

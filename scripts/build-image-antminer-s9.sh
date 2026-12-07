@@ -116,6 +116,20 @@ install -D -m 0755 "$SCRIPT_DIR/nand_install" "$ROOTFS/usr/sbin/nand_install"
 BUSYBOX="$ROOTFS/bin/busybox.static"
 [ -x "$BUSYBOX" ] || { echo "rootfs has no bin/busybox.static (apk add busybox-static)" >&2; exit 1; }
 
+# Clock: the S9 has no RTC, so Linux starts at 1970. OpenRC then finds the
+# rootfs files "in the future" and warns about clock skew, and swclock (boot
+# runlevel) sets the clock to the mtime of its shutdown-time file, or of
+# openrc-run (older than the image) when the file is missing: first boot,
+# tmpfs. The initramfs /init therefore sets the clock to no earlier than the
+# build time of this image (no file in it is newer) before anything is
+# mounted, then to the newest of the shutdown-time file and /var/log/messages
+# (persistent: a power cut leaves no shutdown time), and touches the
+# shutdown-time file so swclock keeps that time. chronyd sets the real time
+# once the network is up.
+SWCLOCK_FILE=$(sed -n 's/^swclock_file="\${swclock_file:-\(\/[^}]*\)}"$/\1/p' "$ROOTFS/etc/init.d/swclock" 2>/dev/null)
+[ -n "$SWCLOCK_FILE" ] || { echo "no swclock_file default in etc/init.d/swclock" >&2; exit 1; }
+BUILD_TIME=$(date +%s)
+
 echo ">>> 2/6 SquashFS"
 mksquashfs "$ROOTFS" "$WORK/rootfs.squashfs" -comp zstd -b 256K -noappend -quiet
 SQ_BYTES=$(stat -c %s "$WORK/rootfs.squashfs")
@@ -157,6 +171,9 @@ mount -t proc none /proc
 mount -t sysfs none /sys
 mount -t devtmpfs none /dev
 
+# No RTC: start no earlier than the image build time (see build-image-antminer-s9.sh)
+[ "\$(date +%s)" -ge $BUILD_TIME ] || date -s @$BUILD_TIME >/dev/null || true
+
 wait_device /dev/mmcblk0p2
 mount -t tmpfs -o size=1M tmpfs /mnt
 mkdir -p /mnt/lower /mnt/upper
@@ -170,6 +187,16 @@ mount -t overlay overlay \\
     /newroot
 
 test -x /newroot/sbin/init
+
+# Clock, step 2: the last time this system ran (persistent upper), then the
+# swclock file is touched so swclock (boot runlevel) keeps the clock.
+t=\$(date +%s)
+for f in /newroot$SWCLOCK_FILE /newroot/var/log/messages; do
+    m=\$(stat -c %Y "\$f" 2>/dev/null) || continue
+    [ "\$m" -le "\$t" ] || t=\$m
+done
+[ "\$t" -le "\$(date +%s)" ] || date -s "@\$t" >/dev/null || true
+mkdir -p "\$(dirname /newroot$SWCLOCK_FILE)" && touch /newroot$SWCLOCK_FILE || true
 mkdir -p /newroot/mnt /newroot/dev /newroot/proc /newroot/sys
 mount --move /mnt /newroot/mnt
 mount --move /dev /newroot/dev
