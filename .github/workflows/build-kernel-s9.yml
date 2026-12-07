@@ -14,7 +14,7 @@ jobs:
   kernel:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Install build dependencies
         run: |
@@ -29,7 +29,7 @@ jobs:
       - name: Pack modules
         run: tar -C kernel-build/out/modules -czf kernel-build/out/modules.tar.gz .
 
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: kernel-antminer-s9
           path: |

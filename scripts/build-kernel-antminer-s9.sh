@@ -8,7 +8,7 @@
 #       u-boot-tools
 set -eu
 
-KERNEL_TAG=${KERNEL_TAG:-v6.6.155}
+KERNEL_TAG=${KERNEL_TAG:-v6.6.164}
 KERNEL_URL=${KERNEL_URL:-https://github.com/gregkh/linux.git}
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P)
 BOARD_DIR=$(cd "$SCRIPT_DIR/../kernel/antminer-s9" && pwd -P)

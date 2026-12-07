@@ -13,7 +13,7 @@ jobs:
   uboot:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Install build dependencies
         run: |
@@ -25,7 +25,7 @@ jobs:
       - name: Build U-Boot (+ QEMU test build for test-uboot-qemu.py)
         run: QEMU_TEST_ELF=1 sh scripts/build-uboot-antminer-s9.sh
 
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: uboot-antminer-s9
           path: |
