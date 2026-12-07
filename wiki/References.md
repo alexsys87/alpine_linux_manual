@@ -23,7 +23,7 @@
 
 ## SquashFS + OverlayFS
 
-См. [«SquashFS + OverlayFS», раздел 14](SquashFS-OverlayFS.md#14-источники-и-ссылки).
+См. [«SquashFS + OverlayFS», раздел 15](SquashFS-OverlayFS.md#15-источники-и-ссылки).
 
 ---
 

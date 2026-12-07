@@ -33,7 +33,7 @@ gunzip -c alpine-zynq-s9.img.gz | sudo dd of=/dev/sdX bs=4M conv=fsync status=pr
 
 ## Битстрим
 
-Положите `.bit` из Vivado на FAT-раздел карты под именем `system.bit`, и `boot.scr` загрузит его в PL до старта ядра. На плате можно так: `mount -o remount,rw /boot && cp design.bit /boot/system.bit`. Если файла нет, PL остаётся ненастроенной.
+Положите `.bit` из Vivado на FAT-раздел карты под именем `system.bit`, и `boot.scr` загрузит его в PL до старта ядра. На плате можно так: `mount -o rw /boot && cp design.bit /boot/system.bit` (по умолчанию `/boot` не смонтирован). Если файла нет, PL остаётся ненастроенной.
 
 ## Установка в NAND одной командой
 

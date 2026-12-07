@@ -17,7 +17,7 @@
 11. [Альтернатива: штатный diskless-режим Alpine](#11-альтернатива-штатный-diskless-режим-alpine)
 12. [Обновление образа](#12-обновление-образа)
 13. [Типичные ошибки](#13-типичные-ошибки)
-14. [Запуск образа в QEMU без платы](#14-запуск-образа-в-qemu-без-платы)
+14. [Готовый образ для Antminer S9: скрипт и CI](#14-готовый-образ-для-antminer-s9-скрипт-и-ci)
 15. [Источники и ссылки](#15-источники-и-ссылки)
 
 ## 1. О документе и зачем это нужно
@@ -212,7 +212,7 @@ mkimage -A arm -O linux -T ramdisk -C gzip -d initramfs.cpio.gz uInitrd
 
 ## 8. U-Boot: загрузка initramfs
 
-> **Antminer S9.** Здесь общая схема для плат Zynq-7010: ядро (`uImage`/`zImage`) и DTB лежат отдельными файлами. На Antminer S9 ядро и DTB собраны в один файл `fit.itb`, а всю загрузку делает `boot.scr` готового образа. Отдельные файлы ядра и DTB и ручные сценарии ниже для S9 не нужны: см. [wiki/Antminer-S9-Kernel.md](wiki/Antminer-S9-Kernel.md) и [wiki/SquashFS-OverlayFS.md, раздел 14](wiki/SquashFS-OverlayFS.md#14-готовый-образ-для-antminer-s9-скрипт-и-ci).
+> **Antminer S9.** Здесь общая схема для плат Zynq-7010: ядро (`uImage`/`zImage`) и DTB лежат отдельными файлами. На Antminer S9 ядро и DTB собраны в один файл `fit.itb`, а всю загрузку делает `boot.scr` готового образа. Отдельные файлы ядра и DTB и ручные сценарии ниже для S9 не нужны: см. [wiki/Antminer-S9-Kernel.md](wiki/Antminer-S9-Kernel.md) и [раздел 14](#14-готовый-образ-для-antminer-s9-скрипт-и-ci).
 
 Копируем `uInitrd` на boot-раздел вместе с остальным (README.md §11), меняем сценарий загрузки (README.md §12):
 
@@ -282,7 +282,34 @@ mount --bind /mnt/data/var-lib-myapp /var/lib/myapp
 | `Kernel panic - not syncing: Attempted to kill init` сразу после `switch_root` | В squashfs нет `/sbin/init` — скорее всего, в `mksquashfs` (раздел 6) попал не тот каталог | Проверить содержимое `$ROOTFS` перед сборкой образа |
 | `apk add` и обычная работа с пакетами не работают | Read-only тут ни при чём — overlay сам по себе полностью доступен на запись; ищите обычные причины (сеть, репозитории) как в README.md §16 | — |
 
-## 14. Запуск образа в QEMU без платы
+## 14. Готовый образ для Antminer S9: скрипт и CI
+
+Шаги разделов 5–8 автоматизированы скриптом `scripts/build-image-antminer-s9.sh`: он собирает образ SD-карты **из готовых артефактов**, ничего не компилируя.
+
+| Вход | Откуда |
+|---|---|
+| `ROOTFS_TAR` — `alpine-zynq-rootfs.tar.gz` | [скрипт rootfs](wiki/Build-Script.md); в нём должен быть пакет `busybox-static` (он добавлен в список пакетов скрипта) |
+| `KERNEL_DIR` — `fit.itb` (ядро + DTB), `modules.tar.gz` или `modules/` | [ядро для S9](wiki/Antminer-S9-Kernel.md); `fit.itb` с другим DTB собирает `scripts/make-fit-antminer-s9.sh` |
+| `UBOOT_DIR` — `BOOT.BIN`, `u-boot.img` | [U-Boot для S9](wiki/Antminer-S9-U-Boot.md) |
+
+```bash
+sudo apt-get install -y squashfs-tools cpio gzip u-boot-tools mtools dosfstools e2fsprogs fdisk
+sudo MODE=tmpfs ROOTFS_TAR=... KERNEL_DIR=... UBOOT_DIR=... sh scripts/build-image-antminer-s9.sh
+```
+
+`MODE=tmpfs` (по умолчанию) — вариант A, `MODE=persistent` — вариант B с третьим ext4-разделом. Дополнительно: `BOOT_SIZE_MIB` (64), `DATA_SIZE_MIB` (128), `OUT`, `CONSOLE`, `ROOT_PASSWORD_HASH` (хеш по `openssl passwd -6`), `ROOT_PASSWORD_EMPTY` (`1` по умолчанию — пустой пароль root, если хеш не задан; `0` — оставить `/etc/shadow` из rootfs как есть). Скрипт делает всё без loop-устройств (отдельные файлы разделов собираются через `mkfs.vfat`/`mcopy`/`mke2fs` и записываются в образ через `dd`), но запускается от root, чтобы сохранить владельцев файлов rootfs. Результат — `alpine-zynq-s9-<режим>.img`: запишите его на SD-карту целиком (`dd` или balenaEtcher).
+
+Внутри образа на FAT-разделе: `BOOT.BIN`, `u-boot.img`, `fit.itb` (ядро + DTB), `uInitrd`, `boot.scr`, а для установки в NAND — `boot-nand.scr` (скрипт загрузки для раздела `script`), см. [Установку Alpine в NAND](wiki/NAND-Install.md). Ядро и DTB лежат только в `fit.itb`: этот же файл записывается в раздел `kernel` NAND, так что с SD-карты и из NAND грузится одно и то же ядро; SquashFS (zstd, блок 256K) с запасом 20 % на разделе 2; при `persistent` — ext4 на разделе 3.
+
+Вся загрузка — в `boot.scr`. Скрипт загружает `fit.itb` в `0x6000000` (до 16 МиБ, сборка образа проверяет размер) и `uInitrd` в `0x5000000`, затем выполняет `bootm 0x6000000 0x5000000`: ядро запускается прямо из FIT (`kernel_noload`), DTB берётся из FIT. Сам `boot.scr` лежит в `0x3000000`. Те же адреса использует `boot-nand.scr`.
+
+**Битстрим с SD-карты.** Если на FAT-разделе есть файл `system.bit` (`.bit` из Vivado как есть), `boot.scr` до ядра загружает его в PL: `load` в `0x2000000`, затем `fpga loadb`. В консоли появится `boot.scr: system.bit loaded into the PL`. Если файла нет, PL остаётся ненастроенной. Если загрузка не удалась (например, битстрим для другой микросхемы), скрипт пишет `boot.scr: loading system.bit failed, booting without it` и грузит систему дальше. Положить файл можно с компьютера или с платы: `mount -o rw /boot` (в `fstab` раздел записан с `ro,noauto`: по умолчанию он не смонтирован; если уже смонтирован только для чтения — `mount -o remount,rw /boot`), затем `cp design.bit /boot/system.bit`. Для загрузки из NAND битстрим лежит в разделе `fpga` ([Установка Alpine в NAND](wiki/NAND-Install.md), шаг 5). `fdt_high`/`initrd_high` из окружения переносят DTB и initrd ниже `0xefff000`. Переменные `devtype`/`devnum`/`distro_bootpart` выставляет только distro boot; если скрипт запущен вручную, берётся SD-карта, раздел 1. Параметры ядра можно дополнить без пересборки образа переменной `bootargs_extra`: `setenv bootargs_extra ...; saveenv` в консоли U-Boot. Перед загрузкой ядра скрипт выполняет `run wdstop` (переменная есть в окружении S9): U-Boot запускает watchdog с таймаутом 200 с и не кормит его, дальше его подхватывает служба `hw-watchdog` в rootfs.
+
+U-Boot находит `boot.scr` через встроенный `bootcmd` (`run distro_bootcmd`, его включает `build-uboot-antminer-s9.sh`): distro boot ищет `boot.scr` на SD-карте. Скрипт убирает из rootfs `qemu-arm-static`, пишет свой `fstab` без записи корня и подставляет в `/init` нужный вариант upper (вместо ручного комментирования строк из раздела 7.3).
+
+Workflow `build-image-s9.yml` (запуск вручную или push тега `v*`; тег ещё и публикует образы в релиз) собирает rootfs, U-Boot и ядро существующими workflow, затем собирает оба образа и **прогоняет их в QEMU** скриптом `scripts/test-image-qemu.py`. Образ `tmpfs` проверяется с пустым паролем root, `persistent` — с временным паролем, так что проверены оба пути входа. Кроме overlay тест проверяет настройку rootfs: ни одна служба OpenRC не упала при загрузке, `swclock` вместо `hwclock`, служба `hw-watchdog` запущена, `/boot` не смонтирован, при загрузке нет ошибок `sysctl`, у версии ядра нет суффикса `-dirty`, узел NAND в DTB использует on-die ECC, а разделы NAND совпадают с раскладкой, ядро видит не больше 512 МиБ. Проверяется и SSH: sshd пускает root по паролю и не пускает с пустым паролем (вход по SSH проверяется в `persistent`, где пароль задан). В образе `tmpfs` тест ещё и выполняет `nand_install -y` на эмулированной NAND (`nandsim`): сверяет записанные разделы с файлами и монтирует получившийся UBIFS. Затем тот же образ грузится через U-Boot в QEMU (`scripts/test-uboot-qemu.py`, см. ниже). Опубликованные образы (artifact `alpine-zynq-s9-images`, `*.img.gz`) собираются с пустым паролем root.
+
+### Запуск образа в QEMU без платы
 
 Образ можно запустить без платы: QEMU эмулирует обобщённую плату Zynq-7000 (машина `xilinx-zynq-a9`: Cortex-A9, Cadence UART/GEM, SDHCI), а образ подключается к ней как SD-карта. Скрипт `scripts/run-image-qemu.sh` берёт `fit.itb` и `uInitrd` из FAT-раздела самого образа и достаёт из `fit.itb` `zImage` и DTB (`dumpimage`), поэтому нужен один файл — `alpine-zynq-s9-<режим>.img` (или `.img.gz` из artifact `alpine-zynq-s9-images`).
 
@@ -328,9 +355,22 @@ sudo ROOT_PASSWORD_HASH="$(openssl passwd -6)" MODE=tmpfs \
 
 Автоматическая проверка (то, что делает CI): `scripts/test-image-qemu.py` загружает образ дважды (с тем же исправленным DTB и сетью `-nic user`) и проверяет overlay, запись в upper-слой и поведение после перезагрузки (в `tmpfs` файл исчезает, в `persistent` сохраняется). Полный вывод консоли каждой загрузки сохраняется в `*.qemu-boot<N>.log` рядом с образом; в CI эти логи публикуются как artifact `qemu-test-logs`.
 
-**Загрузка через U-Boot.** `scripts/test-image-qemu.py` подаёт ядро в QEMU напрямую, поэтому отдельно есть `scripts/test-uboot-qemu.py`: он запускает в QEMU сам U-Boot для S9 (тестовая сборка `u-boot-qemu-test.elf`, см. [U-Boot для S9](Antminer-S9-U-Boot.md)) и проверяет загрузку пятью сценариями. `bitstream`: на карту кладётся синтетический `system.bit`, `boot.scr` должен его найти, прочитать, вызвать `fpga loadb` и загрузить ядро при любом результате (PL в QEMU нет, так что сама загрузка в PL проверяется только на плате). `spl`: SPL платы из тестовой сборки (`spl-qemu-test.bin`) стартует, загружает `u-boot.img` с SD-карты и запускает его. `autoboot`: ничего не вводится, встроенный `bootcmd` (`run distro_bootcmd`) сам находит `boot.scr` и запускает ядро. `distro`: то же через `boot` после остановки отсчёта, до входа root. `nand`: то, что из загрузки через NAND можно проверить без NAND (её в QEMU нет). Проверяется, что в окружении по умолчанию есть место скрипта загрузки в NAND и команда `fpga loadmk`, что `boot-nand.scr` — корректный образ скрипта, и что `fit.itb` грузится через `bootm` с адреса `0x6000000`, как это делает `boot-nand.scr` (до старта OpenRC). Пути со входом проверяют, что ядро видит не больше 512 МиБ. QEMU грузит U-Boot proper без SPL и не сообщает режим загрузки с SD, поэтому в тестовой сборке окружение «нигде» (только значения по умолчанию); на плату её не ставить. Особенность эмуляции: после U-Boot (в отличие от прямой подачи ядра) драйвер `cpufreq-dt` в QEMU не может сменить частоту CPU и падает в `BUG()`, поэтому тест передаёт ядру `cpufreq.off=1` через `bootargs_extra`.
+**Загрузка через U-Boot.** `scripts/test-image-qemu.py` подаёт ядро в QEMU напрямую, поэтому отдельно есть `scripts/test-uboot-qemu.py`: он запускает в QEMU сам U-Boot для S9 (тестовая сборка `u-boot-qemu-test.elf`, см. [U-Boot для S9](wiki/Antminer-S9-U-Boot.md)) и проверяет загрузку пятью сценариями. `bitstream`: на карту кладётся синтетический `system.bit`, `boot.scr` должен его найти, прочитать, вызвать `fpga loadb` и загрузить ядро при любом результате (PL в QEMU нет, так что сама загрузка в PL проверяется только на плате). `spl`: SPL платы из тестовой сборки (`spl-qemu-test.bin`) стартует, загружает `u-boot.img` с SD-карты и запускает его. `autoboot`: ничего не вводится, встроенный `bootcmd` (`run distro_bootcmd`) сам находит `boot.scr` и запускает ядро. `distro`: то же через `boot` после остановки отсчёта, до входа root. `nand`: то, что из загрузки через NAND можно проверить без NAND (её в QEMU нет). Проверяется, что в окружении по умолчанию есть место скрипта загрузки в NAND и команда `fpga loadmk`, что `boot-nand.scr` — корректный образ скрипта, и что `fit.itb` грузится через `bootm` с адреса `0x6000000`, как это делает `boot-nand.scr` (до старта OpenRC). Пути со входом проверяют, что ядро видит не больше 512 МиБ. QEMU грузит U-Boot proper без SPL и не сообщает режим загрузки с SD, поэтому в тестовой сборке окружение «нигде» (только значения по умолчанию); на плату её не ставить. Особенность эмуляции: после U-Boot (в отличие от прямой подачи ядра) драйвер `cpufreq-dt` в QEMU не может сменить частоту CPU и падает в `BUG()`, поэтому тест передаёт ядру `cpufreq.off=1` через `bootargs_extra`.
 
-**Ограничения.** Не проверить в QEMU: `BOOT.BIN`/SPL, инициализацию DDR, выбор источника загрузки перемычками, сохранение окружения, сам watchdog S9 (модели SWDT в QEMU нет), NAND, PL, реальные тайминги DDR. Эмуляция проверяет U-Boot proper с `boot.scr`, ядро, DTB, initramfs, SquashFS/OverlayFS и запуск пользовательского пространства.
+**Ограничения.** Не проверить в QEMU: `BOOT.BIN`/SPL, инициализацию DDR, выбор источника загрузки перемычками, сохранение окружения, сам watchdog S9 (модели SWDT в QEMU нет), настоящую NAND (`nand_install` проверяется только на `nandsim`), PL, реальные тайминги DDR. Эмуляция проверяет U-Boot proper с `boot.scr`, ядро, DTB, initramfs, SquashFS/OverlayFS и запуск пользовательского пространства.
+
+### Что проверено
+
+| Проверка | Результат |
+|---|---|
+| Ядро `v6.6.164` + фрагмент (`SQUASHFS`, `SQUASHFS_ZSTD`, `OVERLAY_FS`, `BLK_DEV_INITRD` и др.) | собирается; `OVERLAY_FS` и `SQUASHFS_ZSTD` в `multi_v7_defconfig` по умолчанию **выключены** — без фрагмента ядро не смонтирует такой корень |
+| Сборка образов обоих режимов | образы собираются; `/init` из раздела 7.3 в таком виде работает |
+| Загрузка в QEMU (`xilinx-zynq-a9`, ядро и initramfs подаются напрямую, образ — как SD-карта) на тестовом ARM-rootfs (статический BusyBox) | `/` — overlay (`lowerdir=/mnt/lower`), нижний слой — read-only squashfs, запись попадает в upper; tmpfs: файл исчезает после перезагрузки, persistent: сохраняется |
+| Загрузка полного Alpine rootfs из CI | Alpine 3.25 + ядро 6.6.164: оба режима проходят все проверки `test-image-qemu.py` (2026-12-07); актуальный результат — workflow `build-image-s9.yml` |
+| `boot.scr` через U-Boot в QEMU (`test-uboot-qemu.py` в CI: образ `tmpfs`, ядро 6.6.164, U-Boot v2026.10) | все пять сценариев проходят (2026-12-07). `distro` загружает `fit.itb` (ядро и DTB) через `bootm` вместе с initrd, доходит до входа root без пароля, ядро видит 512 МиБ (`MemTotal` 476032 kB). Контрольный прогон со **старым** `boot.scr` (с `${fdt_addr_r}`/`${ramdisk_addr_r}`) воспроизводит ошибку: `FDT and ATAGS support not compiled in`, U-Boot перезагружается |
+| Запуск на плате S9 | **проверено** на релизе v1.0.0 (Alpine 3.20, ядро 6.6.155); сборка с Alpine 3.25 на плате ещё не запускалась (2026-12-06, управляющая плата S9, Micron MT29F2G08ABAEAWP): образ `alpine-zynq-s9-persistent.img` из CI целиком, без замены файлов — mainline SPL 2026.10 (`Trying to boot from MMC1`) → U-Boot 2026.10 (`DRAM: 512 MiB`, автозагрузка, distro boot нашёл `boot.scr`) → ядро 6.6.155 (видит 512 МиБ, `cpufreq` 666 МГц без ошибок) → SquashFS + OverlayFS (ext4 на `mmcblk0p3`) → OpenRC → вход root без пароля на `ttyPS0`. Найденные при этом недочёты (NAND, `sysctl`, суффикс `-dirty`) исправлены после этого запуска |
+
+Замечания по результатам проверки: образ для QEMU приходится дополнять до степени двойки (тестовый скрипт делает это сам на временной копии); `sync` перед отключением питания обязателен даже в persistent-режиме.
 
 ## 15. Источники и ссылки
 
