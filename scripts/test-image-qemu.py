@@ -253,7 +253,11 @@ else:
     check("upper is tmpfs", "tmpfs" in upper)
 
 # --- SSH
-sshd = s.run("sshd -T 2>/dev/null | grep -E '^(permitrootlogin|permitemptypasswords) '")
+# Absolute path: since OpenSSH 9.8 sshd refuses to start from a relative one.
+# On failure the last lines of its output show up in the check message.
+sshd = s.run("out=$($(command -v sshd) -T 2>&1); "
+             "echo \"$out\" | grep -E '^(permitrootlogin|permitemptypasswords) ' || "
+             "echo \"$out\" | tail -n 3")
 check(f"sshd: root password login on, empty passwords off ({' '.join(sshd.split())})",
       "permitrootlogin yes" in sshd and "permitemptypasswords no" in sshd)
 
