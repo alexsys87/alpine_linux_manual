@@ -62,7 +62,13 @@ reset_tree
 apply_patch_dirs "$BOARD_DIR/patches" $PATCH_DIRS
 
 export ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf-
+# Version string "2026.10" as in the tag: the patches leave the git tree
+# modified, and with LOCALVERSION_AUTO (on in the defconfig) setlocalversion
+# appends "-dirty" (SPL and U-Boot banners, u-boot.img name). With it off and
+# LOCALVERSION set but empty, it appends nothing, not even "+".
+export LOCALVERSION=
 make bitmain_antminer_s9_defconfig
+scripts/config --disable LOCALVERSION_AUTO
 # The mainline defconfig leaves CONFIG_USE_BOOTCOMMAND off, so the default
 # environment has no bootcmd: without a saved environment U-Boot counts down
 # and stops at the prompt. Boot through distro boot: it finds boot.scr on the
@@ -83,6 +89,8 @@ for opt in 'CONFIG_BOOTCOMMAND="run distro_bootcmd"' CONFIG_SPL_NAND_SUPPORT=y C
     grep -qx "$opt" .config || { echo "Missing in .config: $opt" >&2; exit 1; }
 done
 make -j"$(nproc)"
+RELEASE=$(cat include/config/uboot.release)
+case "$RELEASE" in *dirty*|*+|*-g*) echo "Unexpected U-Boot version: $RELEASE" >&2; exit 1 ;; esac
 
 # The BootROM reads the SPL from the first NAND block (128 KiB); keep it there.
 SPL_SIZE=$(stat -c %s spl/boot.bin)
@@ -94,7 +102,7 @@ SPL_SIZE=$(stat -c %s spl/boot.bin)
 # SPL path: spl/boot.bin becomes BOOT.BIN, u-boot.img goes next to it.
 cp spl/boot.bin "$OUT/BOOT.BIN"
 cp u-boot.img "$OUT/u-boot.img"
-echo ">>> Done: $OUT/BOOT.BIN ($SPL_SIZE bytes) and $OUT/u-boot.img" \
+echo ">>> Done (U-Boot $RELEASE): $OUT/BOOT.BIN ($SPL_SIZE bytes) and $OUT/u-boot.img" \
      "(on the FAT partition of the SD card, or in NAND: wiki/NAND-Install.md)"
 
 # QEMU_TEST_ELF=1: also build the QEMU test files for scripts/test-uboot-qemu.py

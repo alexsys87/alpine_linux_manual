@@ -78,7 +78,7 @@
 
 Сборка одной командой (`scripts/build-all-antminer-s9.sh`, workflow `build-all-s9.yml`, run 47821072753) на `ubuntu-22.04`, как в WSL. Сначала `--install-deps`: пакеты через apt, кросс-компилятор GCC 11.4. Затем одной командой U-Boot (`BOOT.BIN` 122 700 байт), ядро 6.6.164 (`fit.itb` 11 339 452 байт), rootfs Alpine 3.25 (`apk-tools-static-3.0.11-r0`) и образ `alpine-zynq-s9-persistent.img` (224 МиБ); всё вместе — 24 минуты на 4-ядерном раннере GitHub. Образ в QEMU (`test-image-qemu.py`, persistent, пароль из `ROOT_PASSWORD_HASH`): 20 проверок PASS, 0 FAIL, включая вход по SSH и сохранение файла после перезагрузки.
 
-**На самой плате S9 образ с Alpine 3.25 и ядром 6.6.164 ещё не запускался**: проверка на плате из раздела выше относится к релизу v1.0.0 (Alpine 3.20, ядро 6.6.155).
+**На плате S9 (2026-12-07).** образ `alpine-zynq-s9-persistent.img` из CI (`build-image-s9.yml`, run 47821128063) целиком — SPL 2026.10 (`Trying to boot from MMC1`) → U-Boot (`DRAM: ECC disabled 512 MiB`, `NAND: 256 MiB`, автозагрузка, distro boot нашёл `boot.scr`) → `fit.itb` (хеши crc32 и sha1 сошлись) и `uInitrd`, `bootm` → ядро 6.6.164 (`Memory: 407828K/524284K`, `cpufreq` 666 МГц, NAND: таблица плохих блоков найдена, 7 разделов) → SquashFS + OverlayFS (ext4 на `mmcblk0p3`) → OpenRC (ни одна служба не упала: `hw-watchdog`, сеть по DHCP, `chronyd`, `sshd`) → вход root без пароля на `ttyPS0`. С этой сборкой не проверялись установка в NAND и загрузка из неё, битстрим и внешние модули. В баннерах SPL и U-Boot этой сборки была версия `2026.10-dirty`, после неё исправлено. Предупреждения OpenRC `clock skew detected` при первой загрузке ожидаемы: на S9 нет RTC, `swclock` выставил время раньше меток файлов, дальше время уточняет `chronyd`.
 
 ## Ограничения
 
