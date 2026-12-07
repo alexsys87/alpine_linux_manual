@@ -124,7 +124,7 @@ EXTRA_MODULE_DIRS="$HOME/drivers/foo $HOME/drivers/bar" \
 
 **WSL.** Работайте в файловой системе Linux (`~/...`), а не в `/mnt/c/...`: в дереве ядра есть файлы, различающиеся только регистром (`xt_TCPMSS.h` и `xt_tcpmss.h`), на NTFS дерево ломается, и сборка там намного медленнее. Пакеты для Ubuntu 22.04 — как в разделе «Сборка», плюс для образа `squashfs-tools cpio gzip mtools dosfstools e2fsprogs fdisk`.
 
-**Образ с драйверами.** `out/` — готовый `KERNEL_DIR` для `scripts/build-image-antminer-s9.sh`: `fit.itb` и `modules/` вместе с внешними модулями. Rootfs и загрузчик берутся из релиза: `alpine-zynq-rootfs.tar.gz` — файлом релиза, `BOOT.BIN` и `u-boot.img` — с FAT-раздела образа (раздел 1 начинается с сектора 8192, то есть со смещения 4194304 байт):
+**Образ с драйверами.** Проще всего собрать всё одной командой: `EXTRA_MODULE_DIRS="$HOME/drivers/foo" sh scripts/build-all-antminer-s9.sh` соберёт U-Boot, ядро с модулями, rootfs и образ ([«Всё одной командой»](SquashFS-OverlayFS.md#всё-одной-командой-ubuntu-wsl)). Вручную: `out/` — готовый `KERNEL_DIR` для `scripts/build-image-antminer-s9.sh`: `fit.itb` и `modules/` вместе с внешними модулями. Rootfs и загрузчик берутся из релиза: `alpine-zynq-rootfs.tar.gz` — файлом релиза, `BOOT.BIN` и `u-boot.img` — с FAT-раздела образа (раздел 1 начинается с сектора 8192, то есть со смещения 4194304 байт):
 
 ```bash
 REPO=$HOME/alpine_linux_manual   # клон этого репозитория

@@ -53,3 +53,13 @@ nand_install
 - `--bitstream FILE` — записать битстрим.
 
 Подробнее — `wiki/NAND-Install.md`.
+
+## Собрать образ самому
+
+На Ubuntu 22.04/24.04 (в том числе в WSL2) весь образ собирается из исходников одной командой, со своими патчами ядра и U-Boot и своими драйверами при желании:
+
+```
+sh scripts/build-all-antminer-s9.sh --install-deps
+```
+
+Подробнее — `wiki/SquashFS-OverlayFS.md`, раздел «Всё одной командой».

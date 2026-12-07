@@ -205,6 +205,9 @@ check("hw-watchdog in the boot runlevel and started", "WDT_OK" in s.run(
 wdt = s.run("if [ -c /dev/watchdog ]; then pidof watchdog || echo NOT_RUNNING; "
             "else echo NO_DEVICE; fi")
 check("watchdog fed if the device exists (" + wdt + ")", "NOT_RUNNING" not in wdt)
+own = s.run("stat -c '%u:%g %n' / /lib /lib/modules /lib/modules/* | tr '\\n' ' '").strip()
+check(f"/, /lib and the modules owned by root ({own})",
+      bool(re.findall(r"\d+:\d+ ", own)) and all(o == "0:0" for o in re.findall(r"(\d+:\d+) ", own)))
 check("/boot is not mounted automatically", "NOBOOT" in s.run(
     "grep -q ' /boot ' /proc/mounts || echo NOBOOT"))
 check("no unknown sysctl keys during boot", "unknown key" not in s.boot_text)

@@ -284,7 +284,7 @@ mount --bind /mnt/data/var-lib-myapp /var/lib/myapp
 
 ## 14. Готовый образ для Antminer S9: скрипт и CI
 
-Шаги разделов 5–8 автоматизированы скриптом `scripts/build-image-antminer-s9.sh`: он собирает образ SD-карты **из готовых артефактов**, ничего не компилируя.
+Шаги разделов 5–8 автоматизированы скриптом `scripts/build-image-antminer-s9.sh`: он собирает образ SD-карты **из готовых артефактов**, ничего не компилируя. Собрать всё из исходников одной командой — [«Всё одной командой»](#всё-одной-командой-ubuntu-wsl) ниже.
 
 | Вход | Откуда |
 |---|---|
@@ -308,6 +308,41 @@ sudo MODE=tmpfs ROOTFS_TAR=... KERNEL_DIR=... UBOOT_DIR=... sh scripts/build-ima
 U-Boot находит `boot.scr` через встроенный `bootcmd` (`run distro_bootcmd`, его включает `build-uboot-antminer-s9.sh`): distro boot ищет `boot.scr` на SD-карте. Скрипт убирает из rootfs `qemu-arm-static`, пишет свой `fstab` без записи корня и подставляет в `/init` нужный вариант upper (вместо ручного комментирования строк из раздела 7.3).
 
 Workflow `build-image-s9.yml` (запуск вручную или push тега `v*`; тег ещё и публикует образы в релиз) собирает rootfs, U-Boot и ядро существующими workflow, затем собирает оба образа и **прогоняет их в QEMU** скриптом `scripts/test-image-qemu.py`. Образ `tmpfs` проверяется с пустым паролем root, `persistent` — с временным паролем, так что проверены оба пути входа. Кроме overlay тест проверяет настройку rootfs: ни одна служба OpenRC не упала при загрузке, `swclock` вместо `hwclock`, служба `hw-watchdog` запущена, `/boot` не смонтирован, при загрузке нет ошибок `sysctl`, у версии ядра нет суффикса `-dirty`, узел NAND в DTB использует on-die ECC, а разделы NAND совпадают с раскладкой, ядро видит не больше 512 МиБ. Проверяется и SSH: sshd пускает root по паролю и не пускает с пустым паролем (вход по SSH проверяется в `persistent`, где пароль задан). В образе `tmpfs` тест ещё и выполняет `nand_install -y` на эмулированной NAND (`nandsim`): сверяет записанные разделы с файлами и монтирует получившийся UBIFS. Затем тот же образ грузится через U-Boot в QEMU (`scripts/test-uboot-qemu.py`, см. ниже). Опубликованные образы (artifact `alpine-zynq-s9-images`, `*.img.gz`) собираются с пустым паролем root.
+
+### Всё одной командой (Ubuntu, WSL)
+
+`scripts/build-all-antminer-s9.sh` собирает из исходников U-Boot, ядро, rootfs Alpine и образ SD-карты — по порядку, теми же скриптами, что и CI. Подходит Ubuntu 22.04 или 24.04, в том числе в WSL2:
+
+```bash
+git clone https://github.com/alexsys87/alpine_linux_manual.git ~/alpine_linux_manual
+cd ~/alpine_linux_manual
+sh scripts/build-all-antminer-s9.sh --install-deps   # первый раз: ставит пакеты через apt
+sh scripts/build-all-antminer-s9.sh                  # дальше — без --install-deps
+```
+
+Результат — `s9-build/alpine-zynq-s9-persistent.img`: образ для записи на карту, изменения сохраняются на разделе 3. Запускайте от обычного пользователя: пароль `sudo` спросят для сборки rootfs (chroot, монтирование) и образа (владельцы файлов). Нужны интернет и около 10 ГБ свободного места, больше всего времени уходит на ядро. Повторный запуск пересобирает U-Boot и ядро инкрементально, а rootfs — заново (свежие пакеты Alpine).
+
+| Переменная | Что задаёт |
+|---|---|
+| `BUILD_DIR` | каталог сборки, по умолчанию `./s9-build` |
+| `MODES` | `persistent` (по умолчанию), `tmpfs` или `"tmpfs persistent"` — какие образы собрать |
+| `ROOT_PASSWORD_HASH` | пароль root (`openssl passwd -6`); без него пароль пустой, вход с консоли без пароля |
+| `KERNEL_EXTRA_PATCH_DIRS`, `KERNEL_EXTRA_CONFIG`, `EXTRA_MODULE_DIRS` | свои патчи, опции и внешние модули ядра ([«Ядро Linux для Antminer S9»](Antminer-S9-Kernel.md#свои-патчи-и-опции-ядра)) |
+| `UBOOT_EXTRA_PATCH_DIRS`, `UBOOT_EXTRA_CONFIG` | свои патчи и опции U-Boot ([U-Boot для S9](Antminer-S9-U-Boot.md#свои-патчи-и-опции-u-boot)) |
+| `ROOTFS_TAR`, `UBOOT_DIR` | взять готовые rootfs (`alpine-zynq-rootfs.tar.gz` из релиза) или `BOOT.BIN` + `u-boot.img` вместо сборки |
+| `KERNEL_TAG`, `UBOOT_TAG`, `ALPINE_BRANCH` | другие версии (по умолчанию проверенные `v6.6.164`, `v2026.10`, `v3.25`) |
+
+Например, образ со своими драйверами и паролем root:
+
+```bash
+KERNEL_EXTRA_PATCH_DIRS="$HOME/s9-patches" KERNEL_EXTRA_CONFIG="$HOME/s9-patches/drivers.config" \
+    EXTRA_MODULE_DIRS="$HOME/drivers/foo" ROOT_PASSWORD_HASH="$(openssl passwd -6)" \
+    sh scripts/build-all-antminer-s9.sh
+```
+
+**WSL.** Собирайте в файловой системе Linux (`~/...`): на диске Windows (`/mnt/c/...`) дерево ядра ломается, и скрипт откажется там работать. ARM-программы в chroot исполняются через `binfmt_misc` и `qemu-arm-static`; без systemd в WSL регистрация пропадает после перезапуска WSL, и скрипт сам включает её снова (`update-binfmts --enable qemu-arm`). Картридер WSL обычно не видит: скопируйте образ в Windows (`cp s9-build/alpine-zynq-s9-persistent.img /mnt/c/Users/<пользователь>/`) и запишите balenaEtcher или Rufus. В Linux — `sudo dd if=s9-build/alpine-zynq-s9-persistent.img of=/dev/sdX bs=4M conv=fsync status=progress` (устройство проверьте через `lsblk`).
+
+Проверить образ без платы: `sh scripts/run-image-qemu.sh s9-build/alpine-zynq-s9-persistent.img` (ниже). В CI этот путь проверяет workflow `build-all-s9.yml` на Ubuntu 22.04: пакеты через `--install-deps`, сборка одной командой, затем образ загружается в QEMU (`test-image-qemu.py`).
 
 ### Запуск образа в QEMU без платы
 

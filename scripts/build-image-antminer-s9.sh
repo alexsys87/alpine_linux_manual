@@ -65,11 +65,21 @@ mkdir -p "$ROOTFS"
 
 echo ">>> 1/6 Unpack rootfs, add kernel modules and nand_install"
 tar --numeric-owner -xzf "$ROOTFS_TAR" -C "$ROOTFS"
+# The modules are built and packed by an ordinary user: unpack them aside and
+# copy only lib/modules, owned by root. Unpacking the archive straight into the
+# rootfs would give its "." and "lib" entries, and with them / and /lib of the
+# image, to that user's uid (sshd StrictModes then refuses root's keys).
+mkdir -p "$WORK/modules"
 if [ -f "$KERNEL_DIR/modules.tar.gz" ]; then
-    tar --numeric-owner -xzf "$KERNEL_DIR/modules.tar.gz" -C "$ROOTFS"
+    tar -xzf "$KERNEL_DIR/modules.tar.gz" -C "$WORK/modules"
 else
-    cp -a "$KERNEL_DIR/modules/." "$ROOTFS/"
+    cp -R "$KERNEL_DIR/modules/." "$WORK/modules/"
 fi
+[ -d "$WORK/modules/lib/modules" ] || { echo "No lib/modules in the kernel modules" >&2; exit 1; }
+mkdir -p "$ROOTFS/lib/modules"
+cp -R "$WORK/modules/lib/modules/." "$ROOTFS/lib/modules/"
+chown -R 0:0 "$ROOTFS/lib/modules"
+rm -rf "$WORK/modules"
 # modules_install leaves symlinks into the kernel build tree
 find "$ROOTFS/lib/modules" -maxdepth 2 \( -name build -o -name source \) -type l -delete 2>/dev/null || true
 
