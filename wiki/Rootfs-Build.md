@@ -1,6 +1,6 @@
 # Сборка rootfs: разметка SD-карты, bootstrap и настройка системы
 
-Сборка самой корневой файловой системы Alpine Linux 3.20 под `armv7`: разметка SD-карты, bootstrap базовой системы одним из двух способов (готовый `alpine-minirootfs` или `apk.static` «с нуля») и настройка системы внутри chroot — репозитории, пакеты, fstab, консоль `ttyPS0`, сеть, пользователи, часовой пояс, уровни запуска OpenRC.
+Сборка самой корневой файловой системы Alpine Linux 3.25 под `armv7`: разметка SD-карты, bootstrap базовой системы одним из двух способов (готовый `alpine-minirootfs` или `apk.static` «с нуля») и настройка системы внутри chroot — репозитории, пакеты, fstab, консоль `ttyPS0`, сеть, пользователи, часовой пояс, уровни запуска OpenRC.
 
 Перед началом подготовьте хост ([«Подготовка хоста»](Host-Build-Environment.md)). Общая схема загрузки и разделов SD-карты — [«Загрузочная цепочка», раздел 1](Boot-Chain.md#1-как-устроена-загрузка-zynq-7010).
 
@@ -45,8 +45,8 @@ sudo mkfs.ext4 -L rootfs "$ROOT_PART"
 Alpine официально публикует готовые архивы `alpine-minirootfs` под armv7 — это самый быстрый путь получить рабочую базовую систему, которую затем донастраивают в chroot ([chroot-окружение](Host-Build-Environment.md#3-chroot-окружение-qemu-user-static--binfmt_misc) и [настройка системы](#4-настройка-системы-внутри-rootfs)).
 
 ```bash
-ALPINE_BRANCH=3.20
-ALPINE_PATCH=3.20.10     # проверьте актуальный номер: dl-cdn.alpinelinux.org/alpine/v3.20/releases/armv7/
+ALPINE_BRANCH=3.25
+ALPINE_PATCH=3.25.0      # проверьте актуальный номер: dl-cdn.alpinelinux.org/alpine/v3.25/releases/armv7/
 ARCH=armv7                 # см. пояснение во «Введении», раздел 2 — при необходимости можно вернуть armhf
 
 mkdir -p ~/alpine-zynq/rootfs && cd ~/alpine-zynq
@@ -70,7 +70,7 @@ sudo tar -xzf "alpine-minirootfs-${ALPINE_PATCH}-${ARCH}.tar.gz" -C rootfs
 mkdir -p ~/alpine-zynq/rootfs && cd ~/alpine-zynq
 
 ARCH=armv7
-BRANCH=v3.20
+BRANCH=v3.25
 
 sudo ./apk.static \
     --arch "$ARCH" \
@@ -96,8 +96,8 @@ sudo ./apk.static \
 
 ```sh
 cat > /etc/apk/repositories <<'EOF'
-https://dl-cdn.alpinelinux.org/alpine/v3.20/main
-https://dl-cdn.alpinelinux.org/alpine/v3.20/community
+https://dl-cdn.alpinelinux.org/alpine/v3.25/main
+https://dl-cdn.alpinelinux.org/alpine/v3.25/community
 EOF
 
 echo "nameserver 1.1.1.1" > /etc/resolv.conf

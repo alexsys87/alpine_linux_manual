@@ -6,7 +6,7 @@
 
 - Alpine Wiki — Bootstrapping Alpine Linux: https://wiki.alpinelinux.org/wiki/Bootstrapping_Alpine_Linux
 - Alpine — страница загрузок: https://alpinelinux.org/downloads/
-- Alpine v3.20 releases (armv7): https://dl-cdn.alpinelinux.org/alpine/v3.20/releases/armv7/
+- Alpine v3.25 releases (armv7): https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/armv7/
 - endoflife.date — сроки поддержки веток Alpine: https://endoflife.date/alpine-linux
 - AMD/Xilinx — Zynq-7000 SoC Technical Reference Manual (UG585)
 - AMD/Xilinx Embedded Design Tutorials (GitHub): https://github.com/Xilinx/Embedded-Design-Tutorials

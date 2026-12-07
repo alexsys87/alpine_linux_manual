@@ -56,7 +56,7 @@ sudo apt-get install -y build-essential bc bison flex libssl-dev libelf-dev \
 sh scripts/build-kernel-antminer-s9.sh
 ```
 
-Скрипт `scripts/build-kernel-antminer-s9.sh` клонирует ядро (по умолчанию `v6.6.155`, меняется переменной `KERNEL_TAG`), копирует DTS, регистрирует его в `Makefile`, применяет `multi_v7_defconfig` и фрагмент `kernel/antminer-s9/antminer_s9.config`, затем собирает `zImage modules dtbs`. Результат — `kernel-build/out/`: `zImage`, `devicetree.dtb`, `fit.itb` (`zImage` + DTB, его собирает `scripts/make-fit-antminer-s9.sh`), `modules/`, `config`. Образ SD-карты и NAND грузят ядро только из `fit.itb` (`bootm`); `zImage` и `devicetree.dtb` отдельно нужны для запуска ядра в QEMU напрямую. В GitHub Actions то же делает workflow `build-kernel-s9.yml` (artifact `kernel-antminer-s9`).
+Скрипт `scripts/build-kernel-antminer-s9.sh` клонирует ядро (по умолчанию `v6.6.164`, меняется переменной `KERNEL_TAG`), копирует DTS, регистрирует его в `Makefile`, применяет `multi_v7_defconfig` и фрагмент `kernel/antminer-s9/antminer_s9.config`, затем собирает `zImage modules dtbs`. Результат — `kernel-build/out/`: `zImage`, `devicetree.dtb`, `fit.itb` (`zImage` + DTB, его собирает `scripts/make-fit-antminer-s9.sh`), `modules/`, `config`. Образ SD-карты и NAND грузят ядро только из `fit.itb` (`bootm`); `zImage` и `devicetree.dtb` отдельно нужны для запуска ядра в QEMU напрямую. В GitHub Actions то же делает workflow `build-kernel-s9.yml` (artifact `kernel-antminer-s9`).
 
 Собирается именно **`zImage`**, а не `uImage` или «сырой» `Image`: внутри `fit.itb` он лежит как `kernel_noload` и сам распаковывает ядро. Вручную `zImage` можно загрузить и командой `bootz` (`CONFIG_CMD_BOOTZ=y` в U-Boot для S9).
 

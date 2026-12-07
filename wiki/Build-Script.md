@@ -16,7 +16,7 @@ sudo sh scripts/build-alpine-zynq-rootfs.sh
 
 Workflow [`.github/workflows/build-rootfs.yml`](../.github/workflows/build-rootfs.yml) запускает тот же скрипт на `ubuntu-24.04` (с `qemu-user-static` и binfmt) и публикует `alpine-zynq-rootfs.tar.gz` как artifact; при push тега `v*` архив прикрепляется к релизу. Запуск вручную: вкладка Actions → Build rootfs → Run workflow. Архив распаковывайте от root: `sudo tar --numeric-owner -xzf alpine-zynq-rootfs.tar.gz -C /mnt/rootfs`.
 
-`WORKDIR` должен быть отдельным каталогом сборки. Для другой архитектуры задайте `ARCH=armhf`; меняйте ветку Alpine только после проверки совместимости. Не запускайте службы платы внутри chroot.
+По умолчанию скрипт собирает ветку `v3.25` (`ALPINE_BRANCH`). Статический `apk.static` он берёт из пакета `apk-tools-static` той же ветки (x86_64; версию читает из `APKINDEX`), поскольку с Alpine 3.23 apk-tools — 3.x; `APK_STATIC_URL` задаёт готовый бинарник вместо этого. `WORKDIR` должен быть отдельным каталогом сборки. Для другой архитектуры задайте `ARCH=armhf`; меняйте ветку Alpine только после проверки совместимости. Не запускайте службы платы внутри chroot.
 
 Настройки под Antminer S9, которые делает скрипт:
 

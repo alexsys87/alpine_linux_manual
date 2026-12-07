@@ -1,7 +1,7 @@
-# Сборка корневой файловой системы Alpine Linux 3.20 (armv7) для Xilinx/AMD Zynq-7010
+# Сборка корневой файловой системы Alpine Linux 3.25 (armv7) для Xilinx/AMD Zynq-7010
 
 > Практический мануал: от загрузочной цепочки Zynq-7010 до готовой SD-карты с работающим Alpine Linux.
-> Проверено по состоянию на **30 августа 2026 г.** Версии пакетов, ядра и U-Boot меняются со временем — сверяйтесь с официальными источниками (раздел 19).
+> Проверено по состоянию на **7 декабря 2026 г.** Версии пакетов, ядра и U-Boot меняются со временем — сверяйтесь с официальными источниками (раздел 19).
 
 ## Оглавление
 
@@ -30,7 +30,7 @@
 
 ## 1. О документе
 
-Этот мануал описывает полный цикл подготовки корневой файловой системы **Alpine Linux 3.20 (ветка v3.20)** под архитектуру **armv7** для одноплатных решений на базе **Xilinx (ныне AMD) Zynq-7010** (кристалл **XC7Z010**, двухъядерный ARM Cortex-A9) — например, Digilent Zybo Z7-10, MYIR Z-turn Lite, Trenz TE0715-02-10 или самодельная плата на этом кристалле.
+Этот мануал описывает полный цикл подготовки корневой файловой системы **Alpine Linux 3.25 (ветка v3.25)** под архитектуру **armv7** для одноплатных решений на базе **Xilinx (ныне AMD) Zynq-7010** (кристалл **XC7Z010**, двухъядерный ARM Cortex-A9) — например, Digilent Zybo Z7-10, MYIR Z-turn Lite, Trenz TE0715-02-10 или самодельная плата на этом кристалле.
 
 Zynq — это SoC с жёстким ARM-процессорным ядром (Processing System, PS) и программируемой логикой FPGA (Programmable Logic, PL) на одном кристалле. Данный мануал целиком посвящён программной части (PS) — запуску Linux на ядрах Cortex-A9. Работа с PL (Vivado, IP-ядра, битстримы) затрагивается только в объёме, необходимом для загрузки (FSBL/бут-коллатераль).
 
@@ -38,13 +38,17 @@ Zynq — это SoC с жёстким ARM-процессорным ядром (P
 
 ## 2. Прочитайте перед началом
 
-> **⚠️ Alpine 3.20 снял с поддержки.** Ветка 3.20 достигла **End-of-Life 1 апреля 2026 г.** и больше не получает патчей безопасности (последний релиз ветки — 3.20.10). Мануал написан строго под 3.20, но для нового продакшен-проекта разумнее взять актуальную поддерживаемую ветку (на момент написания — 3.21/3.22/3.23/3.24) — весь процесс идентичен, достаточно заменить номер версии во всех путях/URL. Если вы всё же остаётесь на 3.20 (например, для воспроизводимости существующего проекта), учитывайте, что уязвимости в musl, OpenSSL, busybox и т.д. в этой ветке патчиться не будут.
+> **ℹ️ Версия Alpine.** Мануал, скрипты и CI собраны под **Alpine 3.25** — актуальную стабильную ветку (3.25.0 вышла 3 декабря 2026 г., поддержка до 1 ноября 2028 г., сроки — [endoflife.date](https://endoflife.date/alpine-linux)). Ветки 3.20 и 3.21 уже сняты с поддержки (End-of-Life 1 апреля 2026 г. и 1 ноября 2026 г.) и патчей безопасности не получают. Чтобы собрать под другую поддерживаемую ветку, достаточно заменить номер версии во всех путях/URL (у скрипта — переменная `ALPINE_BRANCH`).
+>
+> **apk-tools 3.** Начиная с Alpine 3.23 пакетный менеджер — apk-tools 3.x. Команды, которые использует мануал (`apk add/del/update/upgrade`, `--root`, `--initdb`, `-X`, `--allow-untrusted`, `--arch`), не изменились. Разница при bootstrap'е: статический `apk.static` для хоста должен быть из той же ветки, что и rootfs, поэтому он берётся из пакета `apk-tools-static` этой ветки, а не по фиксированной ссылке на apk-tools 2.14.
+>
+> **Обновление уже установленной системы с 3.20.** На плате замените `v3.20` на `v3.25` в `/etc/apk/repositories`, затем `apk update && apk upgrade --available` и перезагрузку. Перед переходом сразу через несколько веток сделайте резервную копию; на S9 с SquashFS-корнем проще записать новый образ из релиза.
 
 > **ℹ️ Почему `armv7`, а не `armhf`.** В Alpine Linux исторически есть **две разных** 32-битных ARM hard-float архитектуры (это Alpine-специфичное деление, не путайте с `armhf` у Debian/Ubuntu, который ближе к тому, что Alpine называет `armv7`):
 > - **`armhf`** — базовый уровень **ARMv6 + VFPv2** (как у Raspberry Pi 1). Код без Thumb-2 и без NEON.
 > - **`armv7`** — уровень **ARMv7-A + VFPv3-D16** (Cortex-A7/A8/A9/A15…), с Thumb-2, оптимизирован под более новые ядра.
 >
-> Cortex-A9 в Zynq-7010 — это ARMv7-A, поэтому весь мануал ниже собирает систему именно под **`armv7`**: это точно соответствует реальному ядру платы и даёт более компактный и быстрый код за счёт Thumb-2 и компиляции под VFPv3. У Alpine v3.20 есть полноценный репозиторий `armv7` (main/community) и готовые релизы `alpine-minirootfs`, так что переход не требует компромиссов. ARMv7 полностью обратно совместим с ARMv6 — если по какой-то причине понадобится именно `armhf` (например, сторонний бинарник собран только под него), достаточно заменить `armv7` → `armhf` во всех URL и командах ниже, остальные шаги идентичны.
+> Cortex-A9 в Zynq-7010 — это ARMv7-A, поэтому весь мануал ниже собирает систему именно под **`armv7`**: это точно соответствует реальному ядру платы и даёт более компактный и быстрый код за счёт Thumb-2 и компиляции под VFPv3. У Alpine v3.25 есть полноценный репозиторий `armv7` (main/community) и готовые релизы `alpine-minirootfs`, так что переход не требует компромиссов. ARMv7 полностью обратно совместим с ARMv6 — если по какой-то причине понадобится именно `armhf` (например, сторонний бинарник собран только под него), достаточно заменить `armv7` → `armhf` во всех URL и командах ниже, остальные шаги идентичны.
 
 ## 3. Как устроена загрузка Zynq-7010
 
@@ -129,8 +133,8 @@ sudo mkfs.ext4 -L rootfs "${SDCARD}2"         # для mmcblk: "${SDCARD}p2"
 Alpine официально публикует готовые архивы `alpine-minirootfs` под armv7 — это самый быстрый путь получить рабочую базовую систему, которую затем донастраивают в chroot (разделы 8–9).
 
 ```bash
-ALPINE_BRANCH=3.20
-ALPINE_PATCH=3.20.10     # проверьте актуальный номер: dl-cdn.alpinelinux.org/alpine/v3.20/releases/armv7/
+ALPINE_BRANCH=3.25
+ALPINE_PATCH=3.25.0      # проверьте актуальный номер: dl-cdn.alpinelinux.org/alpine/v3.25/releases/armv7/
 ARCH=armv7                 # см. пояснение в разделе 2 — при необходимости можно вернуть armhf
 
 mkdir -p ~/alpine-zynq/rootfs && cd ~/alpine-zynq
@@ -151,14 +155,22 @@ sudo tar -xzf "alpine-minirootfs-${ALPINE_PATCH}-${ARCH}.tar.gz" -C rootfs
 ```bash
 mkdir -p ~/alpine-zynq/rootfs && cd ~/alpine-zynq
 
-# Статический бинарник apk для x86_64-хоста (собирает армовый rootfs с хоста)
-wget -O apk.static \
-  "https://gitlab.alpinelinux.org/api/v4/projects/5/packages/generic/v2.14.6/x86_64/apk.static"
-chmod +x apk.static
-# Актуальную версию сверяйте на: https://wiki.alpinelinux.org/wiki/Bootstrapping_Alpine_Linux
+# Статический apk для x86_64-хоста (собирает армовый rootfs с хоста) берём из
+# пакета apk-tools-static той же ветки, что и rootfs: с Alpine 3.23 это
+# apk-tools 3.x, его версия читается из индекса ветки.
+BRANCH=v3.25
+REPO="https://dl-cdn.alpinelinux.org/alpine/${BRANCH}/main/x86_64"
+wget -O APKINDEX.tar.gz "$REPO/APKINDEX.tar.gz"
+APK_VER=$(tar -xzOf APKINDEX.tar.gz APKINDEX |
+    awk '/^$/ { p = 0 } $0 == "P:apk-tools-static" { p = 1 } p && /^V:/ { print substr($0, 3); exit }')
+wget "$REPO/apk-tools-static-${APK_VER}.apk"
+# .apk — это несколько склеенных gzip-tar; GNU tar читает их подряд.
+tar --warning=no-unknown-keyword -xzf "apk-tools-static-${APK_VER}.apk" sbin/apk.static
+mv sbin/apk.static . && rmdir sbin
+./apk.static --version
+# Порядок bootstrap'а: https://wiki.alpinelinux.org/wiki/Bootstrapping_Alpine_Linux
 
 ARCH=armv7
-BRANCH=v3.20
 
 sudo ./apk.static \
     --arch "$ARCH" \
@@ -227,8 +239,8 @@ sudo chroot "$ROOTFS" /bin/sh
 
 ```sh
 cat > /etc/apk/repositories <<'EOF'
-https://dl-cdn.alpinelinux.org/alpine/v3.20/main
-https://dl-cdn.alpinelinux.org/alpine/v3.20/community
+https://dl-cdn.alpinelinux.org/alpine/v3.25/main
+https://dl-cdn.alpinelinux.org/alpine/v3.25/community
 EOF
 
 echo "nameserver 1.1.1.1" > /etc/resolv.conf
@@ -494,9 +506,10 @@ make -j"$(nproc)"
 - **`github.com/Xilinx/linux-xlnx`** — форк AMD/Xilinx поверх mainline с доп. драйверами под их IP-ядра для PL (видео, DMA-контроллеры, специфичные кодеки и т.п.). Обычно на 1–2 релиза "младше" HEAD мейнлайна. Берите, если в PL стоит нестандартное Xilinx IP без драйвера в апстриме.
 
 ```bash
-git clone https://github.com/torvalds/linux.git
+# Патч-теги v6.6.x есть в stable/linux, а не в дереве Torvalds
+git clone --depth 1 --branch v6.6.164 https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
 cd linux
-git checkout v6.6.155     # LTS-ветка, поддержка минимум до конца 2027; актуальный патч — kernel.org/category/releases.html
+# v6.6.164 — LTS-ветка; актуальный патч и срок поддержки — kernel.org/category/releases.html
 ```
 
 > Пакет `linux-lts` из репозитория Alpine ориентирован на массовые ARM-платы (Raspberry Pi и т.п.) и с высокой вероятностью не включает поддержку периферии Zynq PS (Cadence UART, GEM Ethernet, Arasan SDHCI) "из коробки" — поэтому для Zynq практически всегда нужна отдельная кросс-сборка ядра, а не `apk add linux-lts`.
@@ -884,22 +897,29 @@ gdb-multiarch ./myapp
 ```bash
 #!/bin/sh
 # build-alpine-zynq-rootfs.sh
-# Сборка rootfs Alpine Linux 3.20 (armv7) для Zynq-7010.
+# Сборка rootfs Alpine Linux 3.25 (armv7) для Zynq-7010.
 # Запуск от root на x86_64 хосте с установленными qemu-user-static, binfmt-support, wget.
 set -eu
 
-ALPINE_BRANCH=v3.20
+ALPINE_BRANCH=v3.25
 ARCH=armv7
 WORKDIR="$(pwd)/alpine-zynq-build"
 ROOTFS="$WORKDIR/rootfs"
-APK_STATIC_URL="https://gitlab.alpinelinux.org/api/v4/projects/5/packages/generic/v2.14.6/x86_64/apk.static"
 MIRROR="https://dl-cdn.alpinelinux.org/alpine"
 
 mkdir -p "$ROOTFS"
 cd "$WORKDIR"
 
-# 1. Статический apk
-[ -f apk.static ] || wget -O apk.static "$APK_STATIC_URL"
+# 1. Статический apk из пакета apk-tools-static той же ветки (apk-tools 3.x)
+if [ ! -f apk.static ]; then
+    HOST_REPO="$MIRROR/$ALPINE_BRANCH/main/x86_64"
+    wget -O APKINDEX.tar.gz "$HOST_REPO/APKINDEX.tar.gz"
+    APK_VER=$(tar -xzOf APKINDEX.tar.gz APKINDEX |
+        awk '/^$/ { p = 0 } $0 == "P:apk-tools-static" { p = 1 } p && /^V:/ { print substr($0, 3); exit }')
+    wget -O apk-tools-static.apk "$HOST_REPO/apk-tools-static-$APK_VER.apk"
+    tar --warning=no-unknown-keyword -xzf apk-tools-static.apk sbin/apk.static
+    mv sbin/apk.static . && rmdir sbin
+fi
 chmod +x apk.static
 
 # 2. Bootstrap базовой системы под armv7
@@ -994,7 +1014,7 @@ echo ">>> Дальше — разделы 10-12 README (ядро/U-Boot/FSBL) и
 
 - Alpine Wiki — Bootstrapping Alpine Linux: https://wiki.alpinelinux.org/wiki/Bootstrapping_Alpine_Linux
 - Alpine — страница загрузок: https://alpinelinux.org/downloads/
-- Alpine v3.20 releases (armv7): https://dl-cdn.alpinelinux.org/alpine/v3.20/releases/armv7/
+- Alpine v3.25 releases (armv7): https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/armv7/
 - endoflife.date — сроки поддержки веток Alpine: https://endoflife.date/alpine-linux
 - AMD/Xilinx — Zynq-7000 SoC Technical Reference Manual (UG585)
 - AMD/Xilinx Embedded Design Tutorials (GitHub): https://github.com/Xilinx/Embedded-Design-Tutorials

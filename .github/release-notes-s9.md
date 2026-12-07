@@ -11,7 +11,11 @@ Alpine Linux для управляющей платы **Bitmain Antminer S9** (Z
 | `alpine-zynq-rootfs.tar.gz` | rootfs Alpine для Zynq (armv7) без ядра |
 | `SHA256SUMS` | контрольные суммы образов |
 
-В образе: mainline U-Boot v2026.10 с патчами для загрузки из NAND (`BOOT.BIN` + `u-boot.img`), ядро Linux 6.6.155 с DTS S9 в одном файле `fit.itb`, Alpine, `nand_install`.
+В образе: **Alpine Linux 3.25** (apk-tools 3), mainline U-Boot v2026.10 с патчами для загрузки из NAND (`BOOT.BIN` + `u-boot.img`), ядро Linux 6.6.164 с DTS S9 в одном файле `fit.itb`, `nand_install`.
+
+## Обновление с Alpine 3.20 (релиз v1.0.0)
+
+Запишите новый образ на SD-карту. Чтобы обновить систему в NAND, загрузитесь с этой карты и выполните `nand_install`: он перезапишет загрузчик, ядро и rootfs. `nand_install --no-rootfs` здесь не подходит — ядро сменилось (6.6.155 → 6.6.164), а модули лежат в rootfs. Сделайте копию нужных файлов из NAND заранее.
 
 ## Запись на SD-карту
 
