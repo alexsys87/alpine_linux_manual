@@ -212,6 +212,8 @@ mkimage -A arm -O linux -T ramdisk -C gzip -d initramfs.cpio.gz uInitrd
 
 ## 8. U-Boot: загрузка initramfs
 
+> **Antminer S9.** Здесь общая схема для плат Zynq-7010: ядро (`uImage`/`zImage`) и DTB лежат отдельными файлами. На Antminer S9 ядро и DTB собраны в один файл `fit.itb`, а всю загрузку делает `boot.scr` готового образа. Отдельные файлы ядра и DTB и ручные сценарии ниже для S9 не нужны: см. [«Ядро Linux для Antminer S9»](Antminer-S9-Kernel.md) и [«SquashFS + OverlayFS», раздел 14](SquashFS-OverlayFS.md#14-готовый-образ-для-antminer-s9-скрипт-и-ci).
+
 Копируем `uInitrd` на boot-раздел вместе с остальным ([«Развёртывание и первая загрузка», раздел 1](Deployment.md#1-перенос-rootfs-и-загрузочных-файлов-на-sd-карту)), меняем сценарий загрузки ([«Загрузочная цепочка», раздел 9](Boot-Chain.md#9-параметры-и-сценарии-загрузки-u-boot)):
 
 ```
@@ -287,7 +289,7 @@ mount --bind /mnt/data/var-lib-myapp /var/lib/myapp
 | Вход | Откуда |
 |---|---|
 | `ROOTFS_TAR` — `alpine-zynq-rootfs.tar.gz` | [скрипт rootfs](Build-Script.md); в нём должен быть пакет `busybox-static` (он добавлен в список пакетов скрипта) |
-| `KERNEL_DIR` — `fit.itb` (`zImage` + DTB), `modules.tar.gz` | [ядро для S9](Antminer-S9-Kernel.md); `fit.itb` с другим DTB собирает `scripts/make-fit-antminer-s9.sh` |
+| `KERNEL_DIR` — `fit.itb` (ядро + DTB), `modules.tar.gz` или `modules/` | [ядро для S9](Antminer-S9-Kernel.md); `fit.itb` с другим DTB собирает `scripts/make-fit-antminer-s9.sh` |
 | `UBOOT_DIR` — `BOOT.BIN`, `u-boot.img` | [U-Boot для S9](Antminer-S9-U-Boot.md) |
 
 ```bash
@@ -297,9 +299,9 @@ sudo MODE=tmpfs ROOTFS_TAR=... KERNEL_DIR=... UBOOT_DIR=... sh scripts/build-ima
 
 `MODE=tmpfs` (по умолчанию) — вариант A, `MODE=persistent` — вариант B с третьим ext4-разделом. Дополнительно: `BOOT_SIZE_MIB` (64), `DATA_SIZE_MIB` (128), `OUT`, `CONSOLE`, `ROOT_PASSWORD_HASH` (хеш по `openssl passwd -6`), `ROOT_PASSWORD_EMPTY` (`1` по умолчанию — пустой пароль root, если хеш не задан; `0` — оставить `/etc/shadow` из rootfs как есть). Скрипт делает всё без loop-устройств (отдельные файлы разделов собираются через `mkfs.vfat`/`mcopy`/`mke2fs` и записываются в образ через `dd`), но запускается от root, чтобы сохранить владельцев файлов rootfs. Результат — `alpine-zynq-s9-<режим>.img`: запишите его на SD-карту целиком (`dd` или balenaEtcher).
 
-Внутри образа на FAT-разделе: `BOOT.BIN`, `u-boot.img`, `fit.itb` (`zImage` + DTB), `uInitrd`, `boot.scr`, а для установки в NAND — `boot-nand.scr` (скрипт загрузки для раздела `script`), см. [Установку Alpine в NAND](NAND-Install.md). Ядро и DTB лежат только в `fit.itb`: этот же файл записывается в раздел `kernel` NAND, так что с SD-карты и из NAND грузится одно и то же ядро; SquashFS (zstd, блок 256K) с запасом 20 % на разделе 2; при `persistent` — ext4 на разделе 3.
+Внутри образа на FAT-разделе: `BOOT.BIN`, `u-boot.img`, `fit.itb` (ядро + DTB), `uInitrd`, `boot.scr`, а для установки в NAND — `boot-nand.scr` (скрипт загрузки для раздела `script`), см. [Установку Alpine в NAND](NAND-Install.md). Ядро и DTB лежат только в `fit.itb`: этот же файл записывается в раздел `kernel` NAND, так что с SD-карты и из NAND грузится одно и то же ядро; SquashFS (zstd, блок 256K) с запасом 20 % на разделе 2; при `persistent` — ext4 на разделе 3.
 
-Вся загрузка — в `boot.scr`. Скрипт загружает `fit.itb` в `0x6000000` (до 16 МиБ, сборка образа проверяет размер) и `uInitrd` в `0x5000000`, затем выполняет `bootm 0x6000000 0x5000000`: `zImage` запускается прямо из FIT (`kernel_noload`), DTB берётся из FIT. Сам `boot.scr` лежит в `0x3000000`. Те же адреса использует `boot-nand.scr`.
+Вся загрузка — в `boot.scr`. Скрипт загружает `fit.itb` в `0x6000000` (до 16 МиБ, сборка образа проверяет размер) и `uInitrd` в `0x5000000`, затем выполняет `bootm 0x6000000 0x5000000`: ядро запускается прямо из FIT (`kernel_noload`), DTB берётся из FIT. Сам `boot.scr` лежит в `0x3000000`. Те же адреса использует `boot-nand.scr`.
 
 **Битстрим с SD-карты.** Если на FAT-разделе есть файл `system.bit` (`.bit` из Vivado как есть), `boot.scr` до ядра загружает его в PL: `load` в `0x2000000`, затем `fpga loadb`. В консоли появится `boot.scr: system.bit loaded into the PL`. Если файла нет, PL остаётся ненастроенной. Если загрузка не удалась (например, битстрим для другой микросхемы), скрипт пишет `boot.scr: loading system.bit failed, booting without it` и грузит систему дальше. Положить файл можно с компьютера или с платы: `mount -o remount,rw /boot` (раздел монтируется только для чтения), затем `cp design.bit /boot/system.bit`. Для загрузки из NAND битстрим лежит в разделе `fpga` ([Установка Alpine в NAND](NAND-Install.md), шаг 5). `fdt_high`/`initrd_high` из окружения переносят DTB и initrd ниже `0xefff000`. Переменные `devtype`/`devnum`/`distro_bootpart` выставляет только distro boot; если скрипт запущен вручную, берётся SD-карта, раздел 1. Параметры ядра можно дополнить без пересборки образа переменной `bootargs_extra`: `setenv bootargs_extra ...; saveenv` в консоли U-Boot. Перед загрузкой ядра скрипт выполняет `run wdstop` (переменная есть в окружении S9): U-Boot запускает watchdog с таймаутом 200 с и не кормит его, дальше его подхватывает служба `hw-watchdog` в rootfs.
 
@@ -325,7 +327,7 @@ sh scripts/run-image-qemu.sh alpine-zynq-s9-tmpfs.img.gz
 | `MEM_MIB=512` | объём RAM (как на S9) |
 | `NET=1` | добавляет сетевую карту в режиме NAT (`-nic user`) |
 
-Что делает скрипт: достаёт из FAT-раздела (смещение 4 МиБ) `fit.itb` и `uInitrd`, распаковывает из `fit.itb` `zImage` и `devicetree.dtb` (`dumpimage -p 0` и `-p 1`), отрезает 64-байтный заголовок U-Boot у `uInitrd` (QEMU нужен «сырой» `cpio.gz`), делает копию DTB с PHY Ethernet на MDIO-адресе 7 (`qemu.dtb`, см. ниже), дополняет копию карты до степени двойки (модель SD-карты в QEMU принимает только такие размеры) и запускает:
+Что делает скрипт: достаёт из FAT-раздела (смещение 4 МиБ) `fit.itb` и `uInitrd`, распаковывает из `fit.itb` ядро и DTB (`dumpimage -p 0` и `-p 1`; QEMU нужны отдельные файлы), отрезает 64-байтный заголовок U-Boot у `uInitrd` (QEMU нужен «сырой» `cpio.gz`), делает копию DTB с PHY Ethernet на MDIO-адресе 7 (`qemu.dtb`, см. ниже), дополняет копию карты до степени двойки (модель SD-карты в QEMU принимает только такие размеры) и запускает:
 
 ```bash
 qemu-system-arm -M xilinx-zynq-a9 -m 512 \

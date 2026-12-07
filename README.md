@@ -633,6 +633,8 @@ bootgen -image boot.bif -arch zynq -o BOOT.BIN -w on
 
 ## 11. Перенос rootfs и загрузочных файлов на SD-карту
 
+> **Antminer S9.** Здесь общая схема для плат Zynq-7010: ядро (`uImage`/`zImage`) и DTB лежат отдельными файлами. На Antminer S9 ядро и DTB собраны в один файл `fit.itb`, а всю загрузку делает `boot.scr` готового образа. Отдельные файлы ядра и DTB и ручные сценарии ниже для S9 не нужны: см. [wiki/Antminer-S9-Kernel.md](wiki/Antminer-S9-Kernel.md) и [wiki/SquashFS-OverlayFS.md, раздел 14](wiki/SquashFS-OverlayFS.md#14-готовый-образ-для-antminer-s9-скрипт-и-ci).
+
 Важно копировать rootfs с сохранением владельца, прав и спецфайлов (`cp -r` без флагов для этого **не годится**):
 
 ```bash
@@ -654,6 +656,8 @@ sudo umount /mnt/boot /mnt/root
 > **Продвинутый вариант** (без физической карты — например, для CI): те же образы можно собрать в файл через `dd if=/dev/zero of=sdcard.img bs=1M count=<N>`, разметить `losetup`/`kpartx` (`sudo losetup -fP sdcard.img`), затем работать с `/dev/loopXp1`/`p2` как с обычными разделами по инструкциям выше.
 
 ## 12. Параметры и сценарии загрузки U-Boot
+
+> **Antminer S9.** Здесь общая схема для плат Zynq-7010: ядро (`uImage`/`zImage`) и DTB лежат отдельными файлами. На Antminer S9 ядро и DTB собраны в один файл `fit.itb`, а всю загрузку делает `boot.scr` готового образа. Отдельные файлы ядра и DTB и ручные сценарии ниже для S9 не нужны: см. [wiki/Antminer-S9-Kernel.md](wiki/Antminer-S9-Kernel.md) и [wiki/SquashFS-OverlayFS.md, раздел 14](wiki/SquashFS-OverlayFS.md#14-готовый-образ-для-antminer-s9-скрипт-и-ci).
 
 Ключевые параметры ядра в `bootargs`: консоль на `ttyPS0` и корень на втором разделе SD-карты с `rootwait` (ядро должно подождать, пока SD-контроллер проинициализируется, иначе получите панику "unable to mount root fs").
 

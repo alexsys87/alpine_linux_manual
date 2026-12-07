@@ -212,6 +212,8 @@ mkimage -A arm -O linux -T ramdisk -C gzip -d initramfs.cpio.gz uInitrd
 
 ## 8. U-Boot: загрузка initramfs
 
+> **Antminer S9.** Здесь общая схема для плат Zynq-7010: ядро (`uImage`/`zImage`) и DTB лежат отдельными файлами. На Antminer S9 ядро и DTB собраны в один файл `fit.itb`, а всю загрузку делает `boot.scr` готового образа. Отдельные файлы ядра и DTB и ручные сценарии ниже для S9 не нужны: см. [wiki/Antminer-S9-Kernel.md](wiki/Antminer-S9-Kernel.md) и [wiki/SquashFS-OverlayFS.md, раздел 14](wiki/SquashFS-OverlayFS.md#14-готовый-образ-для-antminer-s9-скрипт-и-ci).
+
 Копируем `uInitrd` на boot-раздел вместе с остальным (README.md §11), меняем сценарий загрузки (README.md §12):
 
 ```
@@ -298,7 +300,7 @@ sh scripts/run-image-qemu.sh alpine-zynq-s9-tmpfs.img.gz
 | `MEM_MIB=512` | объём RAM (как на S9) |
 | `NET=1` | добавляет сетевую карту в режиме NAT (`-nic user`) |
 
-Что делает скрипт: достаёт из FAT-раздела (смещение 4 МиБ) `fit.itb` и `uInitrd`, распаковывает из `fit.itb` `zImage` и `devicetree.dtb` (`dumpimage -p 0` и `-p 1`), отрезает 64-байтный заголовок U-Boot у `uInitrd` (QEMU нужен «сырой» `cpio.gz`), делает копию DTB с PHY Ethernet на MDIO-адресе 7 (`qemu.dtb`, см. ниже), дополняет копию карты до степени двойки (модель SD-карты в QEMU принимает только такие размеры) и запускает:
+Что делает скрипт: достаёт из FAT-раздела (смещение 4 МиБ) `fit.itb` и `uInitrd`, распаковывает из `fit.itb` ядро и DTB (`dumpimage -p 0` и `-p 1`; QEMU нужны отдельные файлы), отрезает 64-байтный заголовок U-Boot у `uInitrd` (QEMU нужен «сырой» `cpio.gz`), делает копию DTB с PHY Ethernet на MDIO-адресе 7 (`qemu.dtb`, см. ниже), дополняет копию карты до степени двойки (модель SD-карты в QEMU принимает только такие размеры) и запускает:
 
 ```bash
 qemu-system-arm -M xilinx-zynq-a9 -m 512 \

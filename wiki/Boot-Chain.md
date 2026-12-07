@@ -319,6 +319,8 @@ bootgen -image boot.bif -arch zynq -o BOOT.BIN -w on
 
 ## 9. Параметры и сценарии загрузки U-Boot
 
+> **Antminer S9.** Здесь общая схема для плат Zynq-7010: ядро (`uImage`/`zImage`) и DTB лежат отдельными файлами. На Antminer S9 ядро и DTB собраны в один файл `fit.itb`, а всю загрузку делает `boot.scr` готового образа. Отдельные файлы ядра и DTB и ручные сценарии ниже для S9 не нужны: см. [«Ядро Linux для Antminer S9»](Antminer-S9-Kernel.md) и [«SquashFS + OverlayFS», раздел 14](SquashFS-OverlayFS.md#14-готовый-образ-для-antminer-s9-скрипт-и-ci).
+
 Ключевые параметры ядра в `bootargs`: консоль на `ttyPS0` и корень на втором разделе SD-карты с `rootwait` (ядро должно подождать, пока SD-контроллер проинициализируется, иначе получите панику "unable to mount root fs").
 
 **Вариант 1 — `uEnv.txt`** (только если окружение вашей платы явно импортирует этот файл и запускает `uenvcmd`; один `CONFIG_DISTRO_DEFAULTS` этого **не гарантирует**, в проверенном mainline Zynq v2026.04 такого автоматического импорта нет):

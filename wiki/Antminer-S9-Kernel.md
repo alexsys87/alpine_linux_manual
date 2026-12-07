@@ -43,7 +43,7 @@ nand bad
 
 | Что | Результат |
 |---|---|
-| Сборка `v6.6.164` (тег из `gregkh/linux`) с `multi_v7_defconfig` + фрагмент конфигурации и патчами `0001`, `0002` | собирается: `zImage`, `devicetree.dtb`, модули (CI, 2026-12-07; `0002` переложен на контекст 6.6.164) |
+| Сборка `v6.6.164` (тег из `gregkh/linux`) с `multi_v7_defconfig` + фрагмент конфигурации и патчами `0001`, `0002` | собирается: `fit.itb` (ядро + DTB), модули (CI, 2026-12-07; `0002` переложен на контекст 6.6.164) |
 | Расположение DTS в `v6.6.164` | `arch/arm/boot/dts/xilinx/` (как указано в wiki) |
 | Запуск в QEMU (`xilinx-zynq-a9`) с этим DTB | ядро стартует, `Machine model: Bitmain Antminer S9 Board`, консоль `ttyPS0`, `macb` (GEM) и SDHCI находятся; паника на монтировании корня — ожидаемо, rootfs не подключалась |
 | Запуск на самой плате S9 | **проверено** на релизе v1.0.0 с ядром 6.6.155 и Alpine 3.20; сборка с 6.6.164 и Alpine 3.25 на плате ещё не запускалась (2026-12-06, управляющая плата S9, Micron MT29F2G08ABAEAWP): образ `alpine-zynq-s9-persistent.img` из CI целиком, без замены файлов — mainline SPL 2026.10 (`Trying to boot from MMC1`) → U-Boot 2026.10 (`DRAM: 512 MiB`, автозагрузка, distro boot нашёл `boot.scr`) → ядро 6.6.155 (видит 512 МиБ, `cpufreq` 666 МГц без ошибок) → SquashFS + OverlayFS (ext4 на `mmcblk0p3`) → OpenRC → вход root без пароля на `ttyPS0`. Найденные при этом недочёты (NAND, `sysctl`, суффикс `-dirty`) исправлены после этого запуска. Второй запуск (с `on-die`): `sysctl` и версия ядра в порядке, но драйвер NAND не поднялся — таблица плохих блоков не записывается (`-524`, см. выше). Третий и четвёртый запуски (патчи `0001` и `0002`): после `nand scrub` четырёх блоков таблица найдена, шесть разделов прежней раскладки NAND на месте; UBI, записанный на NAND раньше, подключился (`sub-page size 512`, `VID header offset: 512`), его том смонтирован на чтение; `nanddump` всех разделов — `ECC failed: 0` (одна исправленная on-die ECC ошибка). **Запись на NAND из Linux (код патча `0001`) на плате ещё не выполнялась**: таблицу записал U-Boot |
@@ -56,9 +56,9 @@ sudo apt-get install -y build-essential bc bison flex libssl-dev libelf-dev \
 sh scripts/build-kernel-antminer-s9.sh
 ```
 
-Скрипт `scripts/build-kernel-antminer-s9.sh` клонирует ядро (по умолчанию `v6.6.164`, меняется переменной `KERNEL_TAG`; свои драйверы вне репозитория добавляет `EXTRA_MODULE_DIRS`, см. [«Внешние модули»](#внешние-модули-драйверы-вне-репозитория)), копирует DTS, регистрирует его в `Makefile`, применяет `multi_v7_defconfig` и фрагмент `kernel/antminer-s9/antminer_s9.config`, затем собирает `zImage modules dtbs`. Результат — `kernel-build/out/`: `zImage`, `devicetree.dtb`, `fit.itb` (`zImage` + DTB, его собирает `scripts/make-fit-antminer-s9.sh`), `modules/`, `config`. Образ SD-карты и NAND грузят ядро только из `fit.itb` (`bootm`); `zImage` и `devicetree.dtb` отдельно нужны для запуска ядра в QEMU напрямую. В GitHub Actions то же делает workflow `build-kernel-s9.yml` (artifact `kernel-antminer-s9`).
+Скрипт `scripts/build-kernel-antminer-s9.sh` клонирует ядро (по умолчанию `v6.6.164`, меняется переменной `KERNEL_TAG`; свои драйверы вне репозитория добавляет `EXTRA_MODULE_DIRS`, см. [«Внешние модули»](#внешние-модули-драйверы-вне-репозитория)), копирует DTS, регистрирует его в `Makefile`, применяет `multi_v7_defconfig` и фрагмент `kernel/antminer-s9/antminer_s9.config`, затем собирает ядро, модули и DTB и упаковывает ядро вместе с DTB в один файл `fit.itb` (`scripts/make-fit-antminer-s9.sh`). Результат — `kernel-build/out/`: `fit.itb`, `modules/`, `config`. SD-карта и NAND грузят ядро только из `fit.itb` (`bootm`), отдельные файлы ядра и DTB на плату класть не нужно. Лежащие рядом промежуточные файлы, из которых собран `fit.itb`, использует только тест в QEMU (там ядро и DTB подаются эмулятору напрямую). В GitHub Actions то же делает workflow `build-kernel-s9.yml` (artifact `kernel-antminer-s9`).
 
-Собирается именно **`zImage`**, а не `uImage` или «сырой» `Image`: внутри `fit.itb` он лежит как `kernel_noload` и сам распаковывает ядро. Вручную `zImage` можно загрузить и командой `bootz` (`CONFIG_CMD_BOOTZ=y` в U-Boot для S9).
+Ядро внутри `fit.itb` — самораспаковывающийся `zImage` с типом `kernel_noload`: U-Boot запускает его прямо там, куда загружен FIT, и ядро само распаковывается. Поэтому в FIT не нужны адреса загрузки ядра, а `fit.itb` одинаково грузится с SD-карты и из NAND.
 
 ## Внешние модули (драйверы вне репозитория)
 
@@ -104,11 +104,12 @@ sudo env MODE=persistent OUT=$PWD/image ROOTFS_TAR=$PWD/alpine-zynq-rootfs.tar.g
 
 ## Установка
 
-1. На FAT-раздел SD-карты (рядом с `BOOT.BIN` и `u-boot.img`) положите `zImage` и `devicetree.dtb`.
-2. Модули распакуйте в rootfs: `sudo tar -xzf modules.tar.gz -C /mnt/rootfs`.
-3. В консоли U-Boot задайте `bootargs` с `console=ttyPS0,115200 root=/dev/mmcblk0p2 rootwait` и загрузите ядро с `bootz`; подробности — [«Загрузочная цепочка», раздел 9](Boot-Chain.md#9-параметры-и-сценарии-загрузки-u-boot).
+Ядро и модули ставятся вместе, из одной сборки: модули другой сборки ядро не загрузит.
 
-Память: в DTS указано 512 МиБ (`memory@0`, `reg = <0x0 0x20000000>`), как на управляющей плате S9 (U-Boot печатает `DRAM: 512 MiB`). В DTS из U-Boot стоит 1 ГиБ; U-Boot, определивший 512 МиБ, всё равно переписывает этот узел перед `bootz`, но QEMU с `-dtb` или загрузчик, доверяющий своему DTS, отдали бы ядру несуществующие 512 МиБ. Проверка после загрузки: `dmesg | grep Memory:` — `.../524288K`.
+1. **Образ SD-карты.** Обычный путь — собрать образ: `scripts/build-image-antminer-s9.sh` с `KERNEL_DIR=kernel-build/out` кладёт `fit.itb` на FAT-раздел, а модули — в SquashFS ([«SquashFS + OverlayFS», раздел 14](SquashFS-OverlayFS.md#14-готовый-образ-для-antminer-s9-скрипт-и-ci)). `boot.scr` образа сам загружает `fit.itb` и запускает ядро, задавать что-то в консоли U-Boot не нужно.
+2. **NAND.** Загрузитесь с SD-карты с новым образом и выполните `nand_install`: он записывает `fit.itb` в раздел `kernel` и копирует систему с модулями в UBIFS ([Установка Alpine в NAND](NAND-Install.md)). `nand_install --no-rootfs` обновляет только загрузчик, скрипт загрузки и `fit.itb`, без модулей: так можно, если само ядро прежнее (менялись загрузчик или DTS).
+
+Память: в DTS указано 512 МиБ (`memory@0`, `reg = <0x0 0x20000000>`), как на управляющей плате S9 (U-Boot печатает `DRAM: 512 MiB`). В DTS из U-Boot стоит 1 ГиБ; U-Boot, определивший 512 МиБ, всё равно переписывает этот узел перед запуском ядра, но QEMU с `-dtb` или загрузчик, доверяющий своему DTS, отдали бы ядру несуществующие 512 МиБ. Проверка после загрузки: `dmesg | grep Memory:` — `.../524288K`.
 
 ---
 
