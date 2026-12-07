@@ -7,6 +7,7 @@ on:
     paths:
       - 'kernel/antminer-s9/**'
       - 'scripts/build-kernel-antminer-s9.sh'
+      - 'scripts/lib-patches.sh'
       - 'scripts/make-fit-antminer-s9.sh'
       - '.github/workflows/build-kernel-s9.yml'
 
@@ -14,7 +15,7 @@ jobs:
   kernel:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Install build dependencies
         run: |
@@ -29,7 +30,7 @@ jobs:
       - name: Pack modules
         run: tar -C kernel-build/out/modules -czf kernel-build/out/modules.tar.gz .
 
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: kernel-antminer-s9
           path: |
@@ -38,3 +39,46 @@ jobs:
             kernel-build/out/fit.itb
             kernel-build/out/config
             kernel-build/out/modules.tar.gz
+
+      # EXTRA_PATCH_DIRS + EXTRA_CONFIG (patches kept outside the repository):
+      # rebuild on the same tree with a test patch that adds an in-tree module
+      # and a fragment that enables it, into another OUT.
+      - name: Test external patches (EXTRA_PATCH_DIRS, EXTRA_CONFIG)
+        run: |
+          T=kernel/antminer-s9/extpatch-test
+          OUT="$RUNNER_TEMP/extpatch" EXTRA_PATCH_DIRS="$T" \
+            EXTRA_CONFIG="$T/s9-extpatch-test.config" \
+            sh scripts/build-kernel-antminer-s9.sh
+          grep -x 'CONFIG_S9_EXTPATCH_TEST=m' "$RUNNER_TEMP/extpatch/config"
+          ls "$RUNNER_TEMP"/extpatch/modules/lib/modules/*/kernel/drivers/misc/s9_extpatch_test.ko
+          # the kernel artifact has neither the option nor the module
+          if grep -q S9_EXTPATCH_TEST kernel-build/out/config ||
+             ls kernel-build/out/modules/lib/modules/*/kernel/drivers/misc/s9_extpatch_test.ko 2>/dev/null; then
+            echo "the test patch leaked into the kernel artifact" >&2; exit 1
+          fi
+
+      # EXTRA_MODULE_DIRS (drivers kept outside the repository): rebuild on the
+      # same tree with two test modules into another OUT, so the artifact above
+      # stays without them. consumer uses a symbol provider exports.
+      - name: Test building external modules (EXTRA_MODULE_DIRS)
+        run: |
+          T=kernel/antminer-s9/extmod-test
+          OUT="$RUNNER_TEMP/extmod" EXTRA_MODULE_DIRS="$T/provider $T/consumer" \
+            sh scripts/build-kernel-antminer-s9.sh
+          MODDIR=$(echo "$RUNNER_TEMP"/extmod/modules/lib/modules/*)
+          ls -l "$MODDIR/extra"
+          for m in s9_extmod_provider s9_extmod_consumer; do
+            grep -q "^extra/$m\.ko" "$MODDIR/modules.dep" || { echo "$m not in modules.dep" >&2; exit 1; }
+          done
+          # depmod resolved the dependency between the two external modules
+          grep -q '^extra/s9_extmod_consumer\.ko.*: extra/s9_extmod_provider\.ko' "$MODDIR/modules.dep"
+          # the next run reset the tree: the test patch of the previous step is gone
+          if grep -q S9_EXTPATCH_TEST "$RUNNER_TEMP/extmod/config" ||
+             [ -e "$MODDIR/kernel/drivers/misc/s9_extpatch_test.ko" ] ||
+             [ -e kernel-build/linux/drivers/misc/s9_extpatch_test.c ]; then
+            echo "the test patch stayed in the tree after the reset" >&2; exit 1
+          fi
+          # the kernel artifact has no external modules
+          if ls -d kernel-build/out/modules/lib/modules/*/extra 2>/dev/null; then
+            echo "external modules leaked into the kernel artifact" >&2; exit 1
+          fi

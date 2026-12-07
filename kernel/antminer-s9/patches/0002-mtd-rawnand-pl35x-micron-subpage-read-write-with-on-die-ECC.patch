@@ -2,6 +2,8 @@ mtd: rawnand: pl35x, micron: subpage read/write with on-die ECC
 
 Port to 6.6 of the subpage support in the patched pl35x-nand-controller.c
 and nand_micron.c (6.12 based) this board's NAND was used with before.
+Rebased on 6.6.164, where pl35x_nand_attach_chip() gained dev_dbg() lines
+and sets the monolithic raw page helpers after the switch.
 
 With on-die ECC the chip corrects each 512-byte sector itself, so the
 controller does not need the whole page:
@@ -19,40 +21,14 @@ header offset, so without this patch UBI volumes already on this NAND
 
 Requires 0001 (write_subpage goes through micron_nand_write_page_on_die_ecc).
 ---
-diff --git a/drivers/mtd/nand/raw/pl35x-nand-controller.c b/drivers/mtd/nand/raw/pl35x-nand-controller.c
---- a/drivers/mtd/nand/raw/pl35x-nand-controller.c
-+++ b/drivers/mtd/nand/raw/pl35x-nand-controller.c
-@@ -939,6 +939,15 @@
- 	return ret;
- }
- 
-+static void pl35x_nand_setup_ondie_ecc(struct nand_chip *chip)
-+{
-+	/* NAND with on-die ECC supports subpage reads */
-+	chip->options |= NAND_SUBPAGE_READ;
-+
-+	/* NAND with on-die ECC may support subpage writes */
-+	chip->options &= ~(NAND_NO_SUBPAGE_WRITE);
-+}
-+
- static int pl35x_nand_attach_chip(struct nand_chip *chip)
- {
- 	const struct nand_ecc_props *requirements =
-@@ -973,6 +982,7 @@
- 
- 	switch (chip->ecc.engine_type) {
- 	case NAND_ECC_ENGINE_TYPE_ON_DIE:
-+		pl35x_nand_setup_ondie_ecc(chip);
- 		/* Keep these legacy BBT descriptors for ON_DIE situations */
- 		chip->bbt_td = &bbt_main_descr;
- 		chip->bbt_md = &bbt_mirror_descr;
 diff --git a/drivers/mtd/nand/raw/nand_micron.c b/drivers/mtd/nand/raw/nand_micron.c
 --- a/drivers/mtd/nand/raw/nand_micron.c
 +++ b/drivers/mtd/nand/raw/nand_micron.c
-@@ -366,6 +366,46 @@
+@@ -365,6 +365,46 @@ micron_nand_read_page_on_die_ecc(struct nand_chip *chip, uint8_t *buf,
+ 	return ret ? ret : max_bitflips;
  }
  
- static int
++static int
 +micron_nand_read_subpage_on_die_ecc(struct nand_chip *chip, uint32_t data_offs,
 +				    uint32_t readlen, uint8_t *bufpoi, int page)
 +{
@@ -92,11 +68,10 @@ diff --git a/drivers/mtd/nand/raw/nand_micron.c b/drivers/mtd/nand/raw/nand_micr
 +	return ret ? ret : max_bitflips;
 +}
 +
-+static int
+ static int
  micron_nand_write_page_on_die_ecc(struct nand_chip *chip, const uint8_t *buf,
  				  int oob_required, int page)
- {
-@@ -392,6 +432,15 @@
+@@ -392,6 +432,15 @@ micron_nand_write_page_on_die_ecc(struct nand_chip *chip, const uint8_t *buf,
  	return ret;
  }
  
@@ -112,7 +87,7 @@ diff --git a/drivers/mtd/nand/raw/nand_micron.c b/drivers/mtd/nand/raw/nand_micr
  enum {
  	/* The NAND flash doesn't support on-die ECC */
  	MICRON_ON_DIE_UNSUPPORTED,
-@@ -561,7 +610,9 @@
+@@ -561,7 +610,9 @@ static int micron_nand_init(struct nand_chip *chip)
  		chip->ecc.strength = requirements->strength;
  		chip->ecc.algo = NAND_ECC_ALGO_BCH;
  		chip->ecc.read_page = micron_nand_read_page_on_die_ecc;
@@ -122,3 +97,30 @@ diff --git a/drivers/mtd/nand/raw/nand_micron.c b/drivers/mtd/nand/raw/nand_micr
  
  		if (ondie == MICRON_ON_DIE_MANDATORY) {
  			chip->ecc.read_page_raw = nand_read_page_raw_notsupp;
+diff --git a/drivers/mtd/nand/raw/pl35x-nand-controller.c b/drivers/mtd/nand/raw/pl35x-nand-controller.c
+--- a/drivers/mtd/nand/raw/pl35x-nand-controller.c
++++ b/drivers/mtd/nand/raw/pl35x-nand-controller.c
+@@ -939,6 +939,15 @@ static int pl35x_nand_init_hw_ecc_controller(struct pl35x_nandc *nfc,
+ 	return ret;
+ }
+ 
++static void pl35x_nand_setup_ondie_ecc(struct nand_chip *chip)
++{
++	/* NAND with on-die ECC supports subpage reads */
++	chip->options |= NAND_SUBPAGE_READ;
++
++	/* NAND with on-die ECC may support subpage writes */
++	chip->options &= ~(NAND_NO_SUBPAGE_WRITE);
++}
++
+ static int pl35x_nand_attach_chip(struct nand_chip *chip)
+ {
+ 	const struct nand_ecc_props *requirements =
+@@ -974,6 +983,7 @@ static int pl35x_nand_attach_chip(struct nand_chip *chip)
+ 	switch (chip->ecc.engine_type) {
+ 	case NAND_ECC_ENGINE_TYPE_ON_DIE:
+ 		dev_dbg(nfc->dev, "Using on-die hardware ECC\n");
++		pl35x_nand_setup_ondie_ecc(chip);
+ 		/* Keep these legacy BBT descriptors for ON_DIE situations */
+ 		chip->bbt_td = &bbt_main_descr;
+ 		chip->bbt_md = &bbt_mirror_descr;

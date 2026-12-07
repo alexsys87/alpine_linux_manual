@@ -210,7 +210,7 @@ sudo chroot "$ROOTFS" rc-update add myapp default
 ```sh
 # на плате (или заранее внутри chroot):
 apk add gdb
-# gdbserver входит в пакет gdb Alpine 3.20. Только в доверенной сети: нет аутентификации.
+# gdbserver входит в пакет gdb Alpine. Только в доверенной сети: нет аутентификации.
 gdbserver 192.168.1.50:2345 /usr/local/bin/myapp
 ```
 

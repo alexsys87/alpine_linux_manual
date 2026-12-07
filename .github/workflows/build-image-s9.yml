@@ -25,17 +25,17 @@ jobs:
     needs: [rootfs, uboot, kernel]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: alpine-zynq-rootfs
           path: artifacts/rootfs
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: uboot-antminer-s9
           path: artifacts/uboot
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: kernel-antminer-s9
           path: artifacts/kernel
@@ -85,14 +85,14 @@ jobs:
             sh scripts/build-image-antminer-s9.sh
           sudo python3 scripts/test-uboot-qemu.py artifacts/uboot/spl-qemu-test.bin \
             test/uboot/alpine-zynq-s9-tmpfs.img spl
-          for scenario in autoboot bitstream distro nand; do
+          for scenario in autoboot bitstream distro nand mac; do
             sudo python3 scripts/test-uboot-qemu.py artifacts/uboot/u-boot-qemu-test.elf \
               test/uboot/alpine-zynq-s9-tmpfs.img "$scenario"
           done
 
       - name: Upload QEMU console logs
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: qemu-test-logs
           path: |
@@ -111,7 +111,7 @@ jobs:
             sudo gzip -9 "images/$mode/alpine-zynq-s9-$mode.img"
           done
 
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: alpine-zynq-s9-images
           path: |

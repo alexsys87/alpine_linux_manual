@@ -1,0 +1,47 @@
+name: One-command build (Antminer S9, Ubuntu 22.04)
+
+# Checks scripts/build-all-antminer-s9.sh the way it is used on a PC: Ubuntu
+# 22.04 (as in WSL), packages from --install-deps, everything built from
+# source by the one command, then the image is booted in QEMU. Releases are
+# built by build-image-s9.yml, not here.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'scripts/build-all-antminer-s9.sh'
+      - '.github/workflows/build-all-s9.yml'
+
+jobs:
+  build-all:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the SD-card image with one command
+        # A throwaway root password, so the QEMU test also logs in over SSH.
+        run: |
+          HASH=$(openssl passwd -6 citest)
+          ROOT_PASSWORD_HASH="$HASH" BUILD_DIR="$RUNNER_TEMP/s9-build" \
+            sh scripts/build-all-antminer-s9.sh --install-deps
+          ls -l "$RUNNER_TEMP/s9-build"
+
+      - name: Test the image in QEMU
+        timeout-minutes: 60
+        run: |
+          sudo apt-get install -y sshpass
+          B="$RUNNER_TEMP/s9-build"
+          # the initramfs (gzip cpio) from the uInitrd on the FAT partition:
+          # a legacy U-Boot image, 64-byte header
+          mcopy -i "$B/alpine-zynq-s9-persistent.img@@4194304" ::uInitrd uInitrd
+          dd if=uInitrd of=initramfs.cpio.gz bs=64 skip=1 status=none
+          sudo python3 scripts/test-image-qemu.py \
+            "$B/alpine-zynq-s9-persistent.img" "$B/kernel/out/zImage" \
+            "$B/kernel/out/devicetree.dtb" initramfs.cpio.gz persistent citest
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: build-all-qemu-logs
+          path: ${{ runner.temp }}/s9-build/*.qemu-boot*.log
+          if-no-files-found: ignore

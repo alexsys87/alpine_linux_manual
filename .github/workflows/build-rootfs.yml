@@ -12,7 +12,7 @@ jobs:
     # Pinned: newer images may no longer ship the qemu-user-static package.
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Install QEMU user-mode and binfmt
         run: |
@@ -32,7 +32,7 @@ jobs:
             -czf alpine-zynq-rootfs.tar.gz .
           sha256sum alpine-zynq-rootfs.tar.gz | tee alpine-zynq-rootfs.tar.gz.sha256
 
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: alpine-zynq-rootfs
           path: |

@@ -1,11 +1,14 @@
 #!/bin/sh
 set -eu
 
-ALPINE_BRANCH=${ALPINE_BRANCH:-v3.20}
+ALPINE_BRANCH=${ALPINE_BRANCH:-v3.25}
 ARCH=${ARCH:-armv7}
 WORKDIR=${WORKDIR:-"$(pwd)/alpine-zynq-build"}
 MIRROR=${MIRROR:-https://dl-cdn.alpinelinux.org/alpine}
-APK_STATIC_URL=${APK_STATIC_URL:-https://gitlab.alpinelinux.org/api/v4/projects/5/packages/generic/v2.14.6/x86_64/apk.static}
+# Empty (default): take apk.static from the apk-tools-static package of the
+# same branch (x86_64), so the host apk matches the target's apk-tools (3.x
+# since Alpine 3.23). Set a URL to use a prebuilt apk.static instead.
+APK_STATIC_URL=${APK_STATIC_URL:-}
 # 1 (default): root has an empty password and logs in without one on the serial
 # console (ttyPS0 is in securetty; sshd refuses empty passwords). Set a password
 # on the board later with passwd. 0: leave root locked as Alpine ships it.
@@ -48,7 +51,25 @@ trap 'exit 130' INT
 trap 'exit 143' HUP TERM
 
 if [ ! -s apk.static ]; then
-    wget -O apk.static.part "$APK_STATIC_URL"
+    if [ -n "$APK_STATIC_URL" ]; then
+        wget -O apk.static.part "$APK_STATIC_URL"
+    else
+        # The apk-tools-static version is read from the branch's x86_64 index.
+        HOST_REPO="$MIRROR/$ALPINE_BRANCH/main/x86_64"
+        rm -rf apk-tools-static
+        mkdir apk-tools-static
+        wget -O apk-tools-static/APKINDEX.tar.gz "$HOST_REPO/APKINDEX.tar.gz"
+        APK_TOOLS_VER=$(tar -xzOf apk-tools-static/APKINDEX.tar.gz APKINDEX |
+            awk '/^$/ { p = 0 } $0 == "P:apk-tools-static" { p = 1 } p && /^V:/ { print substr($0, 3); exit }')
+        [ -n "$APK_TOOLS_VER" ] || { echo "Нет apk-tools-static в $HOST_REPO" >&2; exit 1; }
+        wget -O apk-tools-static/pkg.apk "$HOST_REPO/apk-tools-static-$APK_TOOLS_VER.apk"
+        # .apk is a series of gzip'ed tar segments; GNU tar reads them all.
+        tar --warning=no-unknown-keyword -xzf apk-tools-static/pkg.apk \
+            -C apk-tools-static sbin/apk.static
+        cp apk-tools-static/sbin/apk.static apk.static.part
+        rm -rf apk-tools-static
+        echo ">>> apk.static из apk-tools-static-$APK_TOOLS_VER ($ALPINE_BRANCH)"
+    fi
     mv apk.static.part apk.static
 fi
 chmod +x apk.static

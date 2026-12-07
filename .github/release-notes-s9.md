@@ -1,6 +1,6 @@
 Alpine Linux для управляющей платы **Bitmain Antminer S9** (Zynq-7010, 512 МиБ DDR3, NAND Micron MT29F2G08ABAEAWP). Всё собрано скриптами этого репозитория в GitHub Actions и проверено в QEMU.
 
-На плате проверены загрузка с SD-карты и установка Alpine в NAND по шагам из `wiki/NAND-Install.md` с последующей загрузкой из NAND. `nand_install` делает те же шаги; в CI он прогоняется в QEMU на симуляторе NAND (nandsim) с ID и раскладкой разделов этой платы.
+В этой версии Alpine 3.25 и ядро 6.6.164 проверены в QEMU (все тесты CI) и на самой плате: загрузка с SD-карты до входа root, сеть, установка в NAND командой `nand_install` и загрузка из NAND до входа root (2026-12-07). В CI `nand_install` ещё и прогоняется в QEMU на симуляторе NAND (nandsim) с ID и раскладкой разделов этой платы.
 
 ## Файлы
 
@@ -11,7 +11,11 @@ Alpine Linux для управляющей платы **Bitmain Antminer S9** (Z
 | `alpine-zynq-rootfs.tar.gz` | rootfs Alpine для Zynq (armv7) без ядра |
 | `SHA256SUMS` | контрольные суммы образов |
 
-В образе: mainline U-Boot v2026.10 с патчами для загрузки из NAND (`BOOT.BIN` + `u-boot.img`), ядро Linux 6.6.155 с DTS S9 в одном файле `fit.itb`, Alpine, `nand_install`.
+В образе: **Alpine Linux 3.25** (apk-tools 3), mainline U-Boot v2026.10 с патчами для загрузки из NAND (`BOOT.BIN` + `u-boot.img`), ядро Linux 6.6.164 с DTS S9 в одном файле `fit.itb`, `nand_install`.
+
+## Обновление с Alpine 3.20 (релиз v1.0.0)
+
+Запишите новый образ на SD-карту. Чтобы обновить систему в NAND, загрузитесь с этой карты и выполните `nand_install`: он перезапишет загрузчик, ядро и rootfs. `nand_install --no-rootfs` здесь не подходит — ядро сменилось (6.6.155 → 6.6.164), а модули лежат в rootfs. Сделайте копию нужных файлов из NAND заранее.
 
 ## Запись на SD-карту
 
@@ -26,10 +30,15 @@ gunzip -c alpine-zynq-s9.img.gz | sudo dd of=/dev/sdX bs=4M conv=fsync status=pr
 
 - **Консоль (UART):** пользователь `root`, пароль пустой.
 - **SSH:** вход root по паролю разрешён, но пустой пароль sshd не принимает. Сначала задайте пароль в консоли командой `passwd`, затем `ssh root@<адрес платы>`. Адрес плата получает по DHCP: `ip addr show eth0`.
+- **SSH и образ `tmpfs`:** ключи SSH-хоста создаются заново при каждой загрузке, и после перезагрузки платы клиент пишет `REMOTE HOST IDENTIFICATION HAS CHANGED`. Удалите старый ключ (`ssh-keygen -R <адрес платы>`) и подключитесь снова. Постоянные ключи — в основном образе `alpine-zynq-s9.img.gz`.
+
+## MAC-адрес
+
+У S9 нет своего MAC-адреса, и U-Boot при старте выбирает случайный. При первой загрузке `boot.scr` сохраняет его в окружение U-Boot (файл `uboot.env` на FAT-разделе карты), поэтому дальше адрес не меняется и DHCP выдаёт тот же IP. После новой записи образа на карту и после установки в NAND адрес будет другим. Свой адрес задаётся в консоли U-Boot: `setenv ethaddr 02:12:34:56:78:9a; setenv ethaddr_saved 1; saveenv`. Подробнее — `wiki/Antminer-S9-U-Boot.md`, раздел «MAC-адрес».
 
 ## Битстрим
 
-Положите `.bit` из Vivado на FAT-раздел карты под именем `system.bit`, и `boot.scr` загрузит его в PL до старта ядра. На плате можно так: `mount -o remount,rw /boot && cp design.bit /boot/system.bit`. Если файла нет, PL остаётся ненастроенной.
+Положите `.bit` из Vivado на FAT-раздел карты под именем `system.bit`, и `boot.scr` загрузит его в PL до старта ядра. На плате можно так: `mount -o rw /boot && cp design.bit /boot/system.bit` (по умолчанию `/boot` не смонтирован). Если файла нет, PL остаётся ненастроенной.
 
 ## Установка в NAND одной командой
 
@@ -49,3 +58,13 @@ nand_install
 - `--bitstream FILE` — записать битстрим.
 
 Подробнее — `wiki/NAND-Install.md`.
+
+## Собрать образ самому
+
+На Ubuntu 22.04/24.04 (в том числе в WSL2) весь образ собирается из исходников одной командой, со своими патчами ядра и U-Boot и своими драйверами при желании:
+
+```
+sh scripts/build-all-antminer-s9.sh --install-deps
+```
+
+Подробнее — `wiki/SquashFS-OverlayFS.md`, раздел «Всё одной командой».

@@ -1,0 +1,41 @@
+QEMU-only U-Boot test build (scripts/test-uboot-qemu.py), never for the board:
+- QEMU reports a QSPI boot mode, which has no environment location on the
+  S9, and U-Boot stops in env_init: keep the environment in uboot.env on the
+  FAT partition of the SD card, as on an SD boot of the board;
+- QEMU's GEM answers MDIO only at PHY address 7 (the S9 PHY is at 1):
+  without it U-Boot has no eth0 and no MAC address to save.
+---
+diff --git a/arch/arm/dts/bitmain-antminer-s9.dts b/arch/arm/dts/bitmain-antminer-s9.dts
+index f5ad95a2..a21edc9c 100644
+--- a/arch/arm/dts/bitmain-antminer-s9.dts
++++ b/arch/arm/dts/bitmain-antminer-s9.dts
+@@ -69,8 +69,8 @@
+ 	phy-handle = <&ethernet_phy>;
+ 
+ 	/* 0362/5e62 */
+-	ethernet_phy: ethernet-phy@1 {
+-		reg = <1>;
++	ethernet_phy: ethernet-phy@7 {
++		reg = <7>;  /* QEMU test build: QEMU's GEM answers MDIO at 7 only */
+ 	};
+ };
+ 
+diff --git a/board/xilinx/zynq/board.c b/board/xilinx/zynq/board.c
+index 04dee1b8..ae1dfcc3 100644
+--- a/board/xilinx/zynq/board.c
++++ b/board/xilinx/zynq/board.c
+@@ -145,6 +145,14 @@ enum env_location env_get_location(enum env_operation op, int prio)
+ 	if (prio)
+ 		return ENVL_UNKNOWN;
+ 
++	/*
++	 * QEMU test build: QEMU's boot mode register reads as QSPI. Keep the
++	 * environment as on an SD boot of the board: uboot.env on the FAT
++	 * partition of the card.
++	 */
++	if (bootmode != ZYNQ_BM_NAND && IS_ENABLED(CONFIG_ENV_IS_IN_FAT))
++		return ENVL_FAT;
++
+ 	switch (bootmode) {
+ 	case ZYNQ_BM_SD:
+ 		if (IS_ENABLED(CONFIG_ENV_IS_IN_FAT))

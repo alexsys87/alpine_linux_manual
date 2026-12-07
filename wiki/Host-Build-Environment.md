@@ -39,16 +39,25 @@ sudo apt-get install -y \
 
 ## 2. Статический apk-tools (apk.static)
 
-Для сборки rootfs «с нуля» ([способ B на странице «Сборка rootfs»](Rootfs-Build.md#3-способ-b-сборка-rootfs-с-нуля-через-apk-tools-static)) нужен статически собранный пакетный менеджер `apk` под x86_64-хост: он устанавливает пакеты под armv7 прямо в каталог будущей rootfs, не требуя Alpine в роли хоста. Скачайте его в рабочий каталог `~/alpine-zynq`:
+Для сборки rootfs «с нуля» ([способ B на странице «Сборка rootfs»](Rootfs-Build.md#3-способ-b-сборка-rootfs-с-нуля-через-apk-tools-static)) нужен статически собранный пакетный менеджер `apk` под x86_64-хост: он устанавливает пакеты под armv7 прямо в каталог будущей rootfs, не требуя Alpine в роли хоста. Он должен быть из той же ветки Alpine, что и собираемая rootfs (с 3.23 — apk-tools 3.x), поэтому извлекаем его из пакета `apk-tools-static` этой ветки в рабочий каталог `~/alpine-zynq`. Подпись пакета здесь не проверяется (ключей Alpine на хосте ещё нет); загрузка идёт по HTTPS с официального зеркала:
 
 ```bash
 mkdir -p ~/alpine-zynq && cd ~/alpine-zynq
 
-# Статический бинарник apk для x86_64-хоста (собирает армовый rootfs с хоста)
-wget -O apk.static \
-  "https://gitlab.alpinelinux.org/api/v4/projects/5/packages/generic/v2.14.6/x86_64/apk.static"
-chmod +x apk.static
-# Актуальную версию сверяйте на: https://wiki.alpinelinux.org/wiki/Bootstrapping_Alpine_Linux
+# Статический apk для x86_64-хоста (собирает армовый rootfs с хоста) берём из
+# пакета apk-tools-static той же ветки, что и rootfs: с Alpine 3.23 это
+# apk-tools 3.x, его версия читается из индекса ветки.
+BRANCH=v3.25
+REPO="https://dl-cdn.alpinelinux.org/alpine/${BRANCH}/main/x86_64"
+wget -O APKINDEX.tar.gz "$REPO/APKINDEX.tar.gz"
+APK_VER=$(tar -xzOf APKINDEX.tar.gz APKINDEX |
+    awk '/^$/ { p = 0 } $0 == "P:apk-tools-static" { p = 1 } p && /^V:/ { print substr($0, 3); exit }')
+wget "$REPO/apk-tools-static-${APK_VER}.apk"
+# .apk — это несколько склеенных gzip-tar; GNU tar читает их подряд.
+tar --warning=no-unknown-keyword -xzf "apk-tools-static-${APK_VER}.apk" sbin/apk.static
+mv sbin/apk.static . && rmdir sbin
+./apk.static --version
+# Порядок bootstrap'а: https://wiki.alpinelinux.org/wiki/Bootstrapping_Alpine_Linux
 ```
 
 ## 3. Chroot-окружение: qemu-user-static + binfmt_misc

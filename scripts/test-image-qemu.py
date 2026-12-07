@@ -15,7 +15,9 @@ The full console output of every boot is saved next to the image (*.qemu-boot*.l
 
 QEMU gets 512 MiB like the S9. Besides the overlay layout the test checks the
 board setup of the rootfs: no OpenRC service fails during boot, swclock instead
-of hwclock, the hw-watchdog service, /boot not mounted automatically.
+of hwclock, the hw-watchdog service, /boot not mounted automatically, no
+clock skew warnings (the board has no RTC: the initramfs sets the clock, also
+after a hard stop in persistent mode).
 
 SSH: sshd allows a root password login and refuses an empty password; with a
 ROOT_PASSWORD the test logs in over SSH from the host (QEMU forwards host port
@@ -205,9 +207,17 @@ check("hw-watchdog in the boot runlevel and started", "WDT_OK" in s.run(
 wdt = s.run("if [ -c /dev/watchdog ]; then pidof watchdog || echo NOT_RUNNING; "
             "else echo NO_DEVICE; fi")
 check("watchdog fed if the device exists (" + wdt + ")", "NOT_RUNNING" not in wdt)
+own = s.run("stat -c '%u:%g %n' / /lib /lib/modules /lib/modules/* | tr '\\n' ' '").strip()
+check(f"/, /lib and the modules owned by root ({own})",
+      bool(re.findall(r"\d+:\d+ ", own)) and all(o == "0:0" for o in re.findall(r"(\d+:\d+) ", own)))
 check("/boot is not mounted automatically", "NOBOOT" in s.run(
     "grep -q ' /boot ' /proc/mounts || echo NOBOOT"))
 check("no unknown sysctl keys during boot", "unknown key" not in s.boot_text)
+# No RTC on the S9 (nor on QEMU's Zynq): the initramfs sets the clock to no
+# earlier than the image build, so OpenRC sees no files from the future.
+check("no clock skew warning during boot", "clock skew" not in s.boot_text.lower())
+check("clock not before the image build (fstab written by it)", "CLOCK_OK" in s.run(
+    "[ $(date +%s) -ge $(stat -c %Y /etc/fstab) ] && echo CLOCK_OK"))
 rel = s.run("uname -r")
 check(f"kernel release without a -dirty/+ suffix ({rel})",
       rel != "" and "dirty" not in rel and not rel.endswith("+"))
@@ -253,7 +263,12 @@ else:
     check("upper is tmpfs", "tmpfs" in upper)
 
 # --- SSH
-sshd = s.run("sshd -T 2>/dev/null | grep -E '^(permitrootlogin|permitemptypasswords) '")
+# Newer OpenSSH (Alpine 3.25) prints the keywords of sshd -T in mixed case
+# (PermitRootLogin), older ones in lower case: match either. If neither line is
+# there, the last lines of sshd's output show up in the check message.
+sshd = s.run("out=$(sshd -T 2>&1); "
+             "echo \"$out\" | grep -iE '^(permitrootlogin|permitemptypasswords) ' || "
+             "echo \"$out\" | tail -n 3").lower()
 check(f"sshd: root password login on, empty passwords off ({' '.join(sshd.split())})",
       "permitrootlogin yes" in sshd and "permitemptypasswords no" in sshd)
 
@@ -308,6 +323,12 @@ s.stop()   # hard stop, like pulling the power after sync
 s = Session()
 s.login()
 present = "PRESENT" in s.run("test -f /rwtest && echo PRESENT")
+check("no clock skew warning after a power cut", "clock skew" not in s.boot_text.lower())
+if mode == "persistent":
+    # no shutdown time was saved (hard stop): the initramfs takes the clock
+    # from /var/log/messages, so it is not before the file written last boot
+    check("clock not before the last boot's writes (persistent)", "CLOCK_OK" in s.run(
+        "[ $(date +%s) -ge $(stat -c %Y /rwtest) ] && echo CLOCK_OK"))
 if mode == "persistent":
     check("file survives a reboot (persistent)", present)
 else:

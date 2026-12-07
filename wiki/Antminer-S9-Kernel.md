@@ -43,30 +43,118 @@ nand bad
 
 | Что | Результат |
 |---|---|
-| Сборка `v6.6.155` (тег из `gregkh/linux`) с `multi_v7_defconfig` + фрагмент конфигурации | собирается: `zImage`, `devicetree.dtb`, модули |
-| Расположение DTS в `v6.6.155` | `arch/arm/boot/dts/xilinx/` (как указано в wiki) |
+| Сборка `v6.6.164` (тег из `gregkh/linux`) с `multi_v7_defconfig` + фрагмент конфигурации и патчами `0001`, `0002` | собирается: `fit.itb` (ядро + DTB), модули (CI, 2026-12-07; `0002` переложен на контекст 6.6.164) |
+| Расположение DTS в `v6.6.164` | `arch/arm/boot/dts/xilinx/` (как указано в wiki) |
 | Запуск в QEMU (`xilinx-zynq-a9`) с этим DTB | ядро стартует, `Machine model: Bitmain Antminer S9 Board`, консоль `ttyPS0`, `macb` (GEM) и SDHCI находятся; паника на монтировании корня — ожидаемо, rootfs не подключалась |
-| Запуск на самой плате S9 | **проверено** (2026-12-06, управляющая плата S9, Micron MT29F2G08ABAEAWP): образ `alpine-zynq-s9-persistent.img` из CI целиком, без замены файлов — mainline SPL 2026.10 (`Trying to boot from MMC1`) → U-Boot 2026.10 (`DRAM: 512 MiB`, автозагрузка, distro boot нашёл `boot.scr`) → ядро 6.6.155 (видит 512 МиБ, `cpufreq` 666 МГц без ошибок) → SquashFS + OverlayFS (ext4 на `mmcblk0p3`) → OpenRC → вход root без пароля на `ttyPS0`. Найденные при этом недочёты (NAND, `sysctl`, суффикс `-dirty`) исправлены после этого запуска. Второй запуск (с `on-die`): `sysctl` и версия ядра в порядке, но драйвер NAND не поднялся — таблица плохих блоков не записывается (`-524`, см. выше). Третий и четвёртый запуски (патчи `0001` и `0002`): после `nand scrub` четырёх блоков таблица найдена, шесть разделов прежней раскладки NAND на месте; UBI, записанный на NAND раньше, подключился (`sub-page size 512`, `VID header offset: 512`), его том смонтирован на чтение; `nanddump` всех разделов — `ECC failed: 0` (одна исправленная on-die ECC ошибка). **Запись на NAND из Linux (код патча `0001`) на плате ещё не выполнялась**: таблицу записал U-Boot |
+| Запуск на самой плате S9 | **проверено** на релизе v1.0.0 с ядром 6.6.155 и Alpine 3.20; первый запуск — 2026-12-06, управляющая плата S9, Micron MT29F2G08ABAEAWP: образ `alpine-zynq-s9-persistent.img` из CI целиком, без замены файлов — mainline SPL 2026.10 (`Trying to boot from MMC1`) → U-Boot 2026.10 (`DRAM: 512 MiB`, автозагрузка, distro boot нашёл `boot.scr`) → ядро 6.6.155 (видит 512 МиБ, `cpufreq` 666 МГц без ошибок) → SquashFS + OverlayFS (ext4 на `mmcblk0p3`) → OpenRC → вход root без пароля на `ttyPS0`. Найденные при этом недочёты (NAND, `sysctl`, суффикс `-dirty`) исправлены после этого запуска. Второй запуск (с `on-die`): `sysctl` и версия ядра в порядке, но драйвер NAND не поднялся — таблица плохих блоков не записывается (`-524`, см. выше). Третий и четвёртый запуски (патчи `0001` и `0002`): после `nand scrub` четырёх блоков таблица найдена, шесть разделов прежней раскладки NAND на месте; UBI, записанный на NAND раньше, подключился (`sub-page size 512`, `VID header offset: 512`), его том смонтирован на чтение; `nanddump` всех разделов — `ECC failed: 0` (одна исправленная on-die ECC ошибка). Таблицу плохих блоков записал U-Boot. Запись на NAND из Linux (код патча `0001`) проверена позже, при установке Alpine в NAND: `flash_erase`, `nandwrite` и `ubiformat` отработали без ошибок, система загрузилась с UBIFS ([Установка Alpine в NAND](NAND-Install.md#что-проверено)) |
+| Запуск сборки с Alpine 3.25 на плате S9 | Сборка с Alpine 3.25 и ядром 6.6.164 **проверена на плате** 2026-12-07: образ `alpine-zynq-s9-persistent.img` из CI (`build-image-s9.yml`, run 47821128063) целиком — SPL 2026.10 (`Trying to boot from MMC1`) → U-Boot (`DRAM: ECC disabled 512 MiB`, `NAND: 256 MiB`, автозагрузка, distro boot нашёл `boot.scr`) → `fit.itb` (хеши crc32 и sha1 сошлись) и `uInitrd`, `bootm` → ядро 6.6.164 (`Memory: 407828K/524284K`, `cpufreq` 666 МГц, NAND: таблица плохих блоков найдена, 7 разделов) → SquashFS + OverlayFS (ext4 на `mmcblk0p3`) → OpenRC (ни одна служба не упала: `hw-watchdog`, сеть по DHCP, `chronyd`, `sshd`) → вход root без пароля на `ttyPS0`. Второй запуск в тот же день — образ из `build-image-s9.yml` (run 47885512086, с сохранением MAC-адреса и часами в initramfs): SPL и U-Boot с версией `2026.10` без `-dirty`, загрузка с SD-карты до входа root. Затем с карты выполнен `nand_install`: `BOOT.BIN`, `u-boot.img`, `boot-nand.scr` и `fit.itb` записаны и сверены, `env` и `fpga` стёрты, UBI отформатирован, система (55 МиБ) скопирована в UBIFS. После перезагрузки с перемычкой на NAND: SPL `Trying to boot from NAND` → U-Boot с окружением по умолчанию (`bad CRC`: раздел `env` стёрт) → Alpine из NAND до входа root, сеть по DHCP. **Установка в NAND и загрузка из неё с этой сборкой проверены.** Не проверялись битстрим и внешние модули. В баннерах SPL и U-Boot этой сборки была версия `2026.10-dirty`, после неё исправлено. |
 
 ## Сборка
 
 ```bash
 sudo apt-get install -y build-essential bc bison flex libssl-dev libelf-dev \
-    libncurses-dev gcc-arm-linux-gnueabihf device-tree-compiler kmod
+    libncurses-dev gcc-arm-linux-gnueabihf device-tree-compiler kmod u-boot-tools
 sh scripts/build-kernel-antminer-s9.sh
 ```
 
-Скрипт `scripts/build-kernel-antminer-s9.sh` клонирует ядро (по умолчанию `v6.6.155`, меняется переменной `KERNEL_TAG`), копирует DTS, регистрирует его в `Makefile`, применяет `multi_v7_defconfig` и фрагмент `kernel/antminer-s9/antminer_s9.config`, затем собирает `zImage modules dtbs`. Результат — `kernel-build/out/`: `zImage`, `devicetree.dtb`, `fit.itb` (`zImage` + DTB, его собирает `scripts/make-fit-antminer-s9.sh`), `modules/`, `config`. Образ SD-карты и NAND грузят ядро только из `fit.itb` (`bootm`); `zImage` и `devicetree.dtb` отдельно нужны для запуска ядра в QEMU напрямую. В GitHub Actions то же делает workflow `build-kernel-s9.yml` (artifact `kernel-antminer-s9`).
+Скрипт `scripts/build-kernel-antminer-s9.sh` клонирует ядро (по умолчанию `v6.6.164`, меняется переменной `KERNEL_TAG`), копирует DTS, регистрирует его в `Makefile`, накладывает патчи из `kernel/antminer-s9/patches`, применяет `multi_v7_defconfig` и фрагмент `kernel/antminer-s9/antminer_s9.config`, затем собирает ядро, модули и DTB и упаковывает ядро вместе с DTB в один файл `fit.itb` (`scripts/make-fit-antminer-s9.sh`). Результат — `kernel-build/out/`: `fit.itb`, `modules/`, `config`. SD-карта и NAND грузят ядро только из `fit.itb` (`bootm`), отдельные файлы ядра и DTB на плату класть не нужно. Лежащие рядом промежуточные файлы, из которых собран `fit.itb`, использует только тест в QEMU (там ядро и DTB подаются эмулятору напрямую). В GitHub Actions то же делает workflow `build-kernel-s9.yml` (artifact `kernel-antminer-s9`).
 
-Собирается именно **`zImage`**, а не `uImage` или «сырой» `Image`: внутри `fit.itb` он лежит как `kernel_noload` и сам распаковывает ядро. Вручную `zImage` можно загрузить и командой `bootz` (`CONFIG_CMD_BOOTZ=y` в U-Boot для S9).
+Свои изменения ядра добавляются без правки скрипта: патчи и опции — [«Свои патчи и опции ядра»](#свои-патчи-и-опции-ядра), драйверы модулями вне дерева — [«Внешние модули»](#внешние-модули-драйверы-вне-репозитория).
+
+Ядро внутри `fit.itb` — самораспаковывающийся `zImage` с типом `kernel_noload`: U-Boot запускает его прямо там, куда загружен FIT, и ядро само распаковывается. Поэтому в FIT не нужны адреса загрузки ядра, а `fit.itb` одинаково грузится с SD-карты и из NAND.
+
+## Свои патчи и опции ядра
+
+Скрипт сам подхватывает патчи из двух мест:
+
+| Где | Для чего |
+|---|---|
+| `kernel/antminer-s9/patches/` в репозитории | изменения для всех сборок (исправления для платы). Положите туда `NNNN-описание.patch` — скрипт и CI сразу собирают с ним ядро и образы |
+| каталоги из `EXTRA_PATCH_DIRS` вне репозитория | свои изменения, которые не должны попасть в репозиторий (например, закрытые драйверы) |
+
+Сначала накладываются патчи из `patches/`, затем каталоги из `EXTRA_PATCH_DIRS` в указанном порядке (через пробел, пути без пробелов); в каждом каталоге — файлы `*.patch` в порядке имён, поэтому нумеруйте их: `0001-…`, `0002-…`. Остальные файлы в каталоге не трогаются. Патчи накладываются `git apply`: годится вывод `git diff` или `git format-patch` с путями от корня дерева ядра (`a/drivers/...`). Патч должен ложиться на `KERNEL_TAG` (`v6.6.164`) с уже наложенными патчами платы. Патч из дерева 5.15 обычно придётся переделать: скрипт остановится и назовёт патч, который не наложился.
+
+Опции ядра — во фрагментах конфигурации в переменной `EXTRA_CONFIG` (файлы через пробел, строки вида `CONFIG_FOO=y`, `CONFIG_FOO=m` или `# CONFIG_FOO is not set`). Они сливаются после `antminer_s9.config`; если опцию задают несколько фрагментов, побеждает последний. `olddefconfig` молча отбрасывает опцию с невыполненной зависимостью или опечаткой, поэтому скрипт сверяет каждую опцию с итоговым `.config` и при расхождении останавливается со списком.
+
+```bash
+EXTRA_PATCH_DIRS="$HOME/s9-patches" EXTRA_CONFIG="$HOME/s9-patches/drivers.config" \
+    WORKDIR=$HOME/s9-build/kernel sh scripts/build-kernel-antminer-s9.sh
+```
+
+Драйвер, добавленный патчем в дерево ядра, можно собрать **в ядро** (`=y`, попадает в `fit.itb`; нужно, если без драйвера система не загрузится) или **модулем** (`=m`, ставится в `lib/modules/<версия>/kernel/...` и попадает в образ вместе с остальными модулями). Драйвер модулем без правки дерева ядра — [«Внешние модули»](#внешние-модули-драйверы-вне-репозитория).
+
+**Как сделать патч.** Удобнее в отдельном клоне ядра, а не в дереве скрипта:
+
+```bash
+REPO=$HOME/alpine_linux_manual   # клон этого репозитория
+git clone --depth 1 --branch v6.6.164 https://github.com/gregkh/linux.git ~/linux-s9
+cd ~/linux-s9
+git apply "$REPO"/kernel/antminer-s9/patches/*.patch
+git add -A && git commit -qm "Antminer S9 board patches"
+# изменения: например, драйвер в drivers/misc/foo/ со своими Kconfig и Makefile,
+# строки source "drivers/misc/foo/Kconfig" в drivers/misc/Kconfig
+# и obj-$(CONFIG_FOO) += foo/ в drivers/misc/Makefile
+git add -A && git commit -m "misc: foo driver"
+git format-patch -1 -o ~/s9-patches     # ~/s9-patches/0001-misc-foo-driver.patch
+echo 'CONFIG_FOO=m' > ~/s9-patches/drivers.config
+```
+
+Несколько коммитов — `git format-patch -N`, файлы получат номера по порядку.
+
+**Дерево сборки сбрасывается.** Каждый запуск начинается с чистого тега: скрипт возвращает `WORKDIR/linux` к склонированной версии (`git checkout -- .` и `git clean -fd`) и заново накладывает патчи. Поэтому удалённый или изменённый патч не остаётся в дереве, а результат всегда соответствует текущему набору патчей. Объектные файлы git игнорирует, они сохраняются, и пересборка остаётся инкрементальной. Правки, сделанные прямо в `WORKDIR/linux`, при следующем запуске пропадут — вносите изменения патчами. Модули прежнего запуска из `out/modules` тоже удаляются. Чтобы сменить `KERNEL_TAG`, удалите `WORKDIR`: уже склонированное дерево скрипт не переключает.
+
+Ядро со своими патчами или опциями — это уже другое ядро: модули из `EXTRA_MODULE_DIRS` собирайте в том же запуске, а `fit.itb` и модули ставьте вместе (см. [«Установка»](#установка)). Механизм проверяется в CI (`build-kernel-s9.yml`): тестовый патч из `kernel/antminer-s9/extpatch-test/` добавляет в дерево модуль, фрагмент оттуда же включает его (`=m`), сборка в отдельный каталог должна дать этот модуль, а следующая сборка без патча — дерево и модули без него. В artifact и образы тестовый патч не попадает.
+
+## Внешние модули (драйверы вне репозитория)
+
+Свои драйверы можно собирать модулями против этого ядра, не добавляя их исходники в репозиторий. Каталоги с драйверами перечисляются в переменной `EXTRA_MODULE_DIRS` (через пробел, пути без пробелов); в каждом — `Kbuild` или `Makefile`:
+
+```make
+obj-m += foo.o
+foo-y := foo_main.o foo_hw.o
+```
+
+```bash
+EXTRA_MODULE_DIRS="$HOME/drivers/foo $HOME/drivers/bar" \
+    WORKDIR=$HOME/s9-build/kernel sh scripts/build-kernel-antminer-s9.sh
+```
+
+Скрипт собирает ядро как обычно, затем каждый каталог (`make M=<каталог> modules`) и ставит модули в `out/modules/lib/modules/<версия>/extra/` с `depmod`. Каталоги собираются по порядку, и каждый следующий видит символы, экспортированные предыдущими (`KBUILD_EXTRA_SYMBOLS`), — модуль, который использует функции другого, ставьте в списке после него. Скрипт проверяет, что `vermagic` каждого модуля совпадает с версией ядра, и останавливается, если ни один модуль не установился. Объектные файлы остаются в каталогах драйверов. Механизм проверяется в CI (`build-kernel-s9.yml`) на двух тестовых модулях из `kernel/antminer-s9/extmod-test/`; в artifact и образы они не попадают.
+
+Модуль загрузится только в ядро из того же дерева: тот же тег (`KERNEL_TAG`), те же патчи (в том числе из `EXTRA_PATCH_DIRS`) и тот же `.config` (в том числе `EXTRA_CONFIG`), то есть тот же коммит этого репозитория, из которого собрано ядро на плате. Лучше собирать одним компилятором и ядро, и модули: CI собирает на Ubuntu 24.04 (GCC 13), Ubuntu 22.04 даёт GCC 11. На 22.04 соберите ядро вместе с модулями и образ с этим ядром (ниже) либо используйте Ubuntu 24.04. Пакеты `gcc-*-plugin-dev` не ставьте: с ними ядро получит другие опции (`GCC_PLUGINS`), чем в CI.
+
+**WSL.** Работайте в файловой системе Linux (`~/...`), а не в `/mnt/c/...`: в дереве ядра есть файлы, различающиеся только регистром (`xt_TCPMSS.h` и `xt_tcpmss.h`), на NTFS дерево ломается, и сборка там намного медленнее. Пакеты для Ubuntu 22.04 — как в разделе «Сборка», плюс для образа `squashfs-tools cpio gzip mtools dosfstools e2fsprogs fdisk`.
+
+**Образ с драйверами.** Проще всего собрать всё одной командой: `EXTRA_MODULE_DIRS="$HOME/drivers/foo" sh scripts/build-all-antminer-s9.sh` соберёт U-Boot, ядро с модулями, rootfs и образ ([«Всё одной командой»](SquashFS-OverlayFS.md#всё-одной-командой-ubuntu-wsl)). Вручную: `out/` — готовый `KERNEL_DIR` для `scripts/build-image-antminer-s9.sh`: `fit.itb` и `modules/` вместе с внешними модулями. Rootfs и загрузчик берутся из релиза: `alpine-zynq-rootfs.tar.gz` — файлом релиза, `BOOT.BIN` и `u-boot.img` — с FAT-раздела образа (раздел 1 начинается с сектора 8192, то есть со смещения 4194304 байт):
+
+```bash
+REPO=$HOME/alpine_linux_manual   # клон этого репозитория
+cd ~/s9-build                    # сюда скачаны alpine-zynq-s9.img.gz и alpine-zynq-rootfs.tar.gz
+gunzip -k alpine-zynq-s9.img.gz && mkdir -p uboot
+mcopy -i alpine-zynq-s9.img@@4194304 ::BOOT.BIN ::u-boot.img uboot/
+sudo env MODE=persistent OUT=$PWD/image ROOTFS_TAR=$PWD/alpine-zynq-rootfs.tar.gz \
+    KERNEL_DIR=$PWD/kernel/out UBOOT_DIR=$PWD/uboot \
+    sh "$REPO/scripts/build-image-antminer-s9.sh"
+```
+
+С этого образа `nand_install` переносит систему в NAND вместе с модулями. Образ с закрытыми драйверами — для себя; не выкладывайте его в публичные релизы.
+
+**Только модуль, на работающую плату** (для отладки): скопируйте `.ko` в `/lib/modules/$(uname -r)/extra/`, затем `depmod -a && modprobe foo`. После перезагрузки модуль останется в образе `persistent` (раздел 3) и в системе в NAND, в образе `tmpfs` пропадёт.
+
+**Загрузка при старте.** По `compatible` из Device Tree модуль загружает служба `hwdrivers` (mdev); иначе перечислите модули в `/etc/modules` (служба `modules` в уровне `boot`), параметры — в `/etc/modprobe.d/*.conf`. Драйвер IP-ядра в PL не должен обращаться к его регистрам, пока PL не сконфигурирована: если `system.bit` на карте может не оказаться, не загружайте такой модуль автоматически (`blacklist` в `/etc/modprobe.d/`) и подгружайте его своей службой после проверки `/sys/class/fpga_manager/fpga0/state` = `operating`.
+
+**Лицензия.** Модулю с `MODULE_LICENSE`, не совместимой с GPL, недоступны символы `EXPORT_SYMBOL_GPL` (многие API DT, regmap, DMA, `devm_*`): modpost остановит сборку.
+
+**Перенос драйверов с 5.15 на 6.6.** Частые изменения API: `class_create(THIS_MODULE, name)` → `class_create(name)` (6.4); `.probe_new` у I2C-драйверов → `.probe(struct i2c_client *)`; `PDE_DATA()` → `pde_data()` (5.17); изменение `vma->vm_flags` → `vm_flags_set()` (6.3); GPIO по номерам → `gpiod_*`.
 
 ## Установка
 
-1. На FAT-раздел SD-карты (рядом с `BOOT.BIN` и `u-boot.img`) положите `zImage` и `devicetree.dtb`.
-2. Модули распакуйте в rootfs: `sudo tar -xzf modules.tar.gz -C /mnt/rootfs`.
-3. В консоли U-Boot задайте `bootargs` с `console=ttyPS0,115200 root=/dev/mmcblk0p2 rootwait` и загрузите ядро с `bootz`; подробности — [«Загрузочная цепочка», раздел 9](Boot-Chain.md#9-параметры-и-сценарии-загрузки-u-boot).
+Ядро и модули ставятся вместе, из одной сборки: модули другой сборки ядро не загрузит.
 
-Память: в DTS указано 512 МиБ (`memory@0`, `reg = <0x0 0x20000000>`), как на управляющей плате S9 (U-Boot печатает `DRAM: 512 MiB`). В DTS из U-Boot стоит 1 ГиБ; U-Boot, определивший 512 МиБ, всё равно переписывает этот узел перед `bootz`, но QEMU с `-dtb` или загрузчик, доверяющий своему DTS, отдали бы ядру несуществующие 512 МиБ. Проверка после загрузки: `dmesg | grep Memory:` — `.../524288K`.
+1. **Образ SD-карты.** Обычный путь — собрать образ: `scripts/build-image-antminer-s9.sh` с `KERNEL_DIR=kernel-build/out` кладёт `fit.itb` на FAT-раздел, а модули — в SquashFS ([«SquashFS + OverlayFS», раздел 14](SquashFS-OverlayFS.md#14-готовый-образ-для-antminer-s9-скрипт-и-ci)). `boot.scr` образа сам загружает `fit.itb` и запускает ядро, задавать что-то в консоли U-Boot не нужно.
+2. **NAND.** Загрузитесь с SD-карты с новым образом и выполните `nand_install`: он записывает `fit.itb` в раздел `kernel` и копирует систему с модулями в UBIFS ([Установка Alpine в NAND](NAND-Install.md)). `nand_install --no-rootfs` обновляет только загрузчик, скрипт загрузки и `fit.itb`, без модулей: так можно, если само ядро прежнее (менялись загрузчик или DTS).
+
+Память: в DTS указано 512 МиБ (`memory@0`, `reg = <0x0 0x20000000>`), как на управляющей плате S9 (U-Boot печатает `DRAM: 512 MiB`). В DTS из U-Boot стоит 1 ГиБ; U-Boot, определивший 512 МиБ, всё равно переписывает этот узел перед запуском ядра, но QEMU с `-dtb` или загрузчик, доверяющий своему DTS, отдали бы ядру несуществующие 512 МиБ. Проверка после загрузки: `dmesg | grep Memory:` — `.../524284K` (на плате 2026-12-07: `Memory: 407828K/524284K available`; до 524288K не хватает одной страницы, которую занимает `bootcount` из DTS U-Boot).
 
 ---
 

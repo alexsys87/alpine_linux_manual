@@ -183,12 +183,12 @@ cp u-boot.img "$BOOT/u-boot.img"
 - **`github.com/Xilinx/linux-xlnx`** — форк AMD/Xilinx поверх mainline с доп. драйверами под их IP-ядра для PL (видео, DMA-контроллеры, специфичные кодеки и т.п.). Обычно на 1–2 релиза "младше" HEAD мейнлайна. Берите, если в PL стоит нестандартное Xilinx IP без драйвера в апстриме.
 
 ```bash
-git clone --depth 1 --branch v6.6.155 https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
+git clone --depth 1 --branch v6.6.164 https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
 cd linux
-# v6.6.155 — фиксированный пример stable/LTS, актуальные версии и сроки — kernel.org
+# v6.6.164 — фиксированный пример stable/LTS, актуальные версии и сроки — kernel.org
 ```
 
-Патч-теги `v6.6.x` находятся в **stable/linux**, а не в `torvalds/linux`: команда `git checkout v6.6.155` после клонирования дерева Torvalds не сработает. Альтернатива для фиксированного примера — официальный архив `https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.6.155.tar.xz`.
+Патч-теги `v6.6.x` находятся в **stable/linux**, а не в `torvalds/linux`: команда `git checkout v6.6.164` после клонирования дерева Torvalds не сработает. Альтернатива для фиксированного примера — официальный архив `https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.6.164.tar.xz`.
 
 > Пакет `linux-lts` из репозитория Alpine ориентирован на массовые ARM-платы (Raspberry Pi и т.п.) и с высокой вероятностью не включает поддержку периферии Zynq PS (Cadence UART, GEM Ethernet, Arasan SDHCI) "из коробки" — поэтому для Zynq практически всегда нужна отдельная кросс-сборка ядра, а не `apk add linux-lts`.
 
@@ -220,7 +220,7 @@ cp defconfig arch/arm/configs/my_zynq7010_defconfig
 | SPI (PS) | `CONFIG_SPI_CADENCE` | `spi-cadence` | SPI-периферия на PS |
 | Аппаратный watchdog | `CONFIG_CADENCE_WATCHDOG` | `cadence_wdt` | полезно для автовосстановления при зависании |
 | USB host/device | `CONFIG_USB_CHIPIDEA*` | `ci_hdrc` | контроллер ChipIdea; включайте `HOST`/`UDC` под нужный режим |
-| CAN (если есть на плате/в PL) | `CONFIG_CAN_XILINXCAN` | `xilinx_can` | точное имя в Linux 6.6.155; требует также CAN core |
+| CAN (если есть на плате/в PL) | `CONFIG_CAN_XILINXCAN` | `xilinx_can` | точное имя в Linux 6.6; требует также CAN core |
 | FPGA Manager (динамическая загрузка PL) | `CONFIG_FPGA`, `CONFIG_FPGA_MGR_ZYNQ_FPGA` | `zynq-fpga` | см. [6.5](#65-динамическая-загрузка-pl-из-linux-fpga-manager) |
 | UIO для своей PL-периферии | `CONFIG_UIO`, `CONFIG_UIO_PDRV_GENIRQ` | `uio_pdrv_genirq` | см. [6.6](#66-uio-для-собственной-pl-периферии) |
 | DMA-буферы для PL (AXI DMA/VDMA и т.п.) | `CONFIG_CMA`, `CONFIG_DMA_CMA` | — | размер области — `CONFIG_CMA_SIZE_MBYTES` либо параметр ядра `cma=` |
@@ -254,7 +254,7 @@ CONFIG_FPGA=y
 CONFIG_FPGA_MGR_ZYNQ_FPGA=y
 ```
 
-**В mainline Linux 6.6.155 нет атрибута `/sys/class/fpga_manager/fpga0/firmware`**: FPGA Manager экспортирует только `name`, `state`, `status`. Простая запись имени файла в `firmware` не загружает PL. Загрузка вызывается из kernel-драйвера через `fpga_mgr_load()` либо инфраструктурой FPGA Region/Device Tree overlays, если конкретное дерево ядра и платформа предоставляют способ их применения. Наличие userspace/configfs-интерфейса нельзя предполагать для mainline; в vendor-ядрах оно зависит от версии и патчей.
+**В mainline Linux 6.6 нет атрибута `/sys/class/fpga_manager/fpga0/firmware`**: FPGA Manager экспортирует только `name`, `state`, `status`. Простая запись имени файла в `firmware` не загружает PL. Загрузка вызывается из kernel-драйвера через `fpga_mgr_load()` либо инфраструктурой FPGA Region/Device Tree overlays, если конкретное дерево ядра и платформа предоставляют способ их применения. Наличие userspace/configfs-интерфейса нельзя предполагать для mainline; в vendor-ядрах оно зависит от версии и патчей.
 
 Битстрим и его byte order должны соответствовать драйверу: `drivers/fpga/zynq-fpga.c` проверяет sync word и требует byte-swapped `.bin`, без контейнера `BOOT.BIN`. Конвертацию и применение overlay сверяйте с документацией используемого Vivado/vendor-ядра. После успешно выполненной загрузки состояние можно читать командой `cat /sys/class/fpga_manager/fpga0/state` (ожидается `operating`). Команда Vivado лишь создаёт битстрим и не предоставляет Linux-интерфейс загрузки.
 
@@ -318,6 +318,8 @@ bootgen -image boot.bif -arch zynq -o BOOT.BIN -w on
 Если в проекте используется PL-битстрим, добавьте его строкой между `[bootloader] fsbl.elf` и `u-boot.elf` — порядок файлов в `.bif` важен (см. схему в [разделе 1](#1-как-устроена-загрузка-zynq-7010)).
 
 ## 9. Параметры и сценарии загрузки U-Boot
+
+> **Antminer S9.** Здесь общая схема для плат Zynq-7010: ядро (`uImage`/`zImage`) и DTB лежат отдельными файлами. На Antminer S9 ядро и DTB собраны в один файл `fit.itb`, а всю загрузку делает `boot.scr` готового образа. Отдельные файлы ядра и DTB и ручные сценарии ниже для S9 не нужны: см. [«Ядро Linux для Antminer S9»](Antminer-S9-Kernel.md) и [«SquashFS + OverlayFS», раздел 14](SquashFS-OverlayFS.md#14-готовый-образ-для-antminer-s9-скрипт-и-ci).
 
 Ключевые параметры ядра в `bootargs`: консоль на `ttyPS0` и корень на втором разделе SD-карты с `rootwait` (ядро должно подождать, пока SD-контроллер проинициализируется, иначе получите панику "unable to mount root fs").
 

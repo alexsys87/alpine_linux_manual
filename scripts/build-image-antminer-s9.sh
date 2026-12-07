@@ -65,11 +65,21 @@ mkdir -p "$ROOTFS"
 
 echo ">>> 1/6 Unpack rootfs, add kernel modules and nand_install"
 tar --numeric-owner -xzf "$ROOTFS_TAR" -C "$ROOTFS"
+# The modules are built and packed by an ordinary user: unpack them aside and
+# copy only lib/modules, owned by root. Unpacking the archive straight into the
+# rootfs would give its "." and "lib" entries, and with them / and /lib of the
+# image, to that user's uid (sshd StrictModes then refuses root's keys).
+mkdir -p "$WORK/modules"
 if [ -f "$KERNEL_DIR/modules.tar.gz" ]; then
-    tar --numeric-owner -xzf "$KERNEL_DIR/modules.tar.gz" -C "$ROOTFS"
+    tar -xzf "$KERNEL_DIR/modules.tar.gz" -C "$WORK/modules"
 else
-    cp -a "$KERNEL_DIR/modules/." "$ROOTFS/"
+    cp -R "$KERNEL_DIR/modules/." "$WORK/modules/"
 fi
+[ -d "$WORK/modules/lib/modules" ] || { echo "No lib/modules in the kernel modules" >&2; exit 1; }
+mkdir -p "$ROOTFS/lib/modules"
+cp -R "$WORK/modules/lib/modules/." "$ROOTFS/lib/modules/"
+chown -R 0:0 "$ROOTFS/lib/modules"
+rm -rf "$WORK/modules"
 # modules_install leaves symlinks into the kernel build tree
 find "$ROOTFS/lib/modules" -maxdepth 2 \( -name build -o -name source \) -type l -delete 2>/dev/null || true
 
@@ -105,6 +115,20 @@ install -D -m 0755 "$SCRIPT_DIR/nand_install" "$ROOTFS/usr/sbin/nand_install"
 [ -x "$ROOTFS/sbin/init" ] || [ -L "$ROOTFS/sbin/init" ] || { echo "rootfs has no /sbin/init" >&2; exit 1; }
 BUSYBOX="$ROOTFS/bin/busybox.static"
 [ -x "$BUSYBOX" ] || { echo "rootfs has no bin/busybox.static (apk add busybox-static)" >&2; exit 1; }
+
+# Clock: the S9 has no RTC, so Linux starts at 1970. OpenRC then finds the
+# rootfs files "in the future" and warns about clock skew, and swclock (boot
+# runlevel) sets the clock to the mtime of its shutdown-time file, or of
+# openrc-run (older than the image) when the file is missing: first boot,
+# tmpfs. The initramfs /init therefore sets the clock to no earlier than the
+# build time of this image (no file in it is newer) before anything is
+# mounted, then to the newest of the shutdown-time file and /var/log/messages
+# (persistent: a power cut leaves no shutdown time), and touches the
+# shutdown-time file so swclock keeps that time. chronyd sets the real time
+# once the network is up.
+SWCLOCK_FILE=$(sed -n 's/^swclock_file="\${swclock_file:-\(\/[^}]*\)}"$/\1/p' "$ROOTFS/etc/init.d/swclock" 2>/dev/null)
+[ -n "$SWCLOCK_FILE" ] || { echo "no swclock_file default in etc/init.d/swclock" >&2; exit 1; }
+BUILD_TIME=$(date +%s)
 
 echo ">>> 2/6 SquashFS"
 mksquashfs "$ROOTFS" "$WORK/rootfs.squashfs" -comp zstd -b 256K -noappend -quiet
@@ -147,6 +171,9 @@ mount -t proc none /proc
 mount -t sysfs none /sys
 mount -t devtmpfs none /dev
 
+# No RTC: start no earlier than the image build time (see build-image-antminer-s9.sh)
+[ "\$(date +%s)" -ge $BUILD_TIME ] || date -s @$BUILD_TIME >/dev/null || true
+
 wait_device /dev/mmcblk0p2
 mount -t tmpfs -o size=1M tmpfs /mnt
 mkdir -p /mnt/lower /mnt/upper
@@ -160,6 +187,16 @@ mount -t overlay overlay \\
     /newroot
 
 test -x /newroot/sbin/init
+
+# Clock, step 2: the last time this system ran (persistent upper), then the
+# swclock file is touched so swclock (boot runlevel) keeps the clock.
+t=\$(date +%s)
+for f in /newroot$SWCLOCK_FILE /newroot/var/log/messages; do
+    m=\$(stat -c %Y "\$f" 2>/dev/null) || continue
+    [ "\$m" -le "\$t" ] || t=\$m
+done
+[ "\$t" -le "\$(date +%s)" ] || date -s "@\$t" >/dev/null || true
+mkdir -p "\$(dirname /newroot$SWCLOCK_FILE)" && touch /newroot$SWCLOCK_FILE || true
 mkdir -p /newroot/mnt /newroot/dev /newroot/proc /newroot/sys
 mount --move /mnt /newroot/mnt
 mount --move /dev /newroot/dev
@@ -185,6 +222,14 @@ echo ">>> 4/6 boot.scr, boot-nand.scr"
 # (defined in the S9 environment) stops it until Linux takes it over.
 # bootargs_extra (unset by default) appends kernel parameters without rebuilding
 # the image: setenv bootargs_extra ...; saveenv at the U-Boot prompt.
+# MAC address: the S9 has no stored MAC, so U-Boot makes up a random one at
+# every start (CONFIG_NET_RANDOM_ETHADDR, "using random MAC address") and puts
+# it in ethaddr; bootm passes it to Linux in the DTB. On the first boot the
+# script saves the environment once (saveenv: uboot.env on the FAT partition,
+# or the NAND "env" partition for boot-nand.scr), with ethaddr_saved=1 as the
+# marker; later boots read ethaddr from the saved environment and keep the
+# address. saveenv stores the whole environment: a newer U-Boot's default
+# environment only applies after "env default -a" (wiki/Antminer-S9-U-Boot.md).
 # Bitstream: if the FAT partition holds system.bit (a Vivado .bit file), it is
 # loaded into the PL with "fpga loadb" before the kernel. No system.bit: the PL
 # stays unconfigured; a failed load is reported and the boot goes on.
@@ -192,6 +237,7 @@ cat > "$WORK/boot.cmd" <<CMD
 echo Booting Alpine (SquashFS + OverlayFS, $MODE)
 if test -z "\${devtype}"; then setenv devtype mmc; setenv devnum 0; setenv distro_bootpart 1; fi
 if env exists wdstop; then run wdstop; fi
+if test -n "\${ethaddr}" && test -z "\${ethaddr_saved}"; then setenv ethaddr_saved 1; echo boot.scr: first boot, saving MAC address \${ethaddr} in the environment; if saveenv; then echo boot.scr: MAC address saved; else setenv ethaddr_saved; echo boot.scr: saveenv failed, the MAC address changes at every boot; fi; fi
 if test -e \${devtype} \${devnum}:\${distro_bootpart} system.bit; then echo boot.scr: loading the bitstream system.bit; if load \${devtype} \${devnum}:\${distro_bootpart} 0x2000000 system.bit && fpga loadb 0 0x2000000 \${filesize}; then echo boot.scr: system.bit loaded into the PL; else echo boot.scr: loading system.bit failed, booting without it; fi; fi
 setenv bootargs console=$CONSOLE earlycon \${bootargs_extra}
 if load \${devtype} \${devnum}:\${distro_bootpart} 0x6000000 fit.itb && load \${devtype} \${devnum}:\${distro_bootpart} 0x5000000 uInitrd; then bootm 0x6000000 0x5000000; fi
@@ -211,6 +257,7 @@ mkimage -A arm -O linux -T script -C none -n "boot" -d "$WORK/boot.cmd" "$WORK/b
 cat > "$WORK/boot-nand.cmd" <<CMD
 echo Booting Alpine from NAND (UBIFS root)
 if env exists wdstop; then run wdstop; fi
+if test -n "\${ethaddr}" && test -z "\${ethaddr_saved}"; then setenv ethaddr_saved 1; echo boot-nand.scr: first boot, saving MAC address \${ethaddr} in the environment; if saveenv; then echo boot-nand.scr: MAC address saved; else setenv ethaddr_saved; echo boot-nand.scr: saveenv failed, the MAC address changes at every boot; fi; fi
 if nboot 0x2000000 0 0x400000; then fpga loadmk 0 0x2000000 || echo boot-nand.scr: loading the bitstream failed; else echo boot-nand.scr: no bitstream in fpga, the PL stays unconfigured; fi
 setenv bootargs console=$CONSOLE earlycon ubi.mtd=rootfs root=ubi0:rootfs rootfstype=ubifs rw rootwait \${bootargs_extra}
 if nboot 0x6000000 0 0x680000; then bootm 0x6000000; fi
