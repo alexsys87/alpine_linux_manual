@@ -1,0 +1,71 @@
+From 83963563eac872e0acbc3ae8a1d8928e0ad90ce5 Mon Sep 17 00:00:00 2001
+From: alpine_linux_manual CI <ci@example.invalid>
+Date: Mon, 7 Dec 2026 12:19:52 +0000
+Subject: [PATCH] misc: S9 build test module for EXTRA_PATCH_DIRS
+
+Test patch for scripts/build-kernel-antminer-s9.sh (EXTRA_PATCH_DIRS): adds
+a tiny module that the CI build enables with a config fragment. Not for
+the board.
+---
+ drivers/misc/Kconfig            |  7 +++++++
+ drivers/misc/Makefile           |  1 +
+ drivers/misc/s9_extpatch_test.c | 22 ++++++++++++++++++++++
+ 3 files changed, 30 insertions(+)
+ create mode 100644 drivers/misc/s9_extpatch_test.c
+
+diff --git a/drivers/misc/Kconfig b/drivers/misc/Kconfig
+index cadd4a8..0529084 100644
+--- a/drivers/misc/Kconfig
++++ b/drivers/misc/Kconfig
+@@ -579,4 +579,11 @@ source "drivers/misc/cardreader/Kconfig"
+ source "drivers/misc/uacce/Kconfig"
+ source "drivers/misc/pvpanic/Kconfig"
+ source "drivers/misc/mchp_pci1xxxx/Kconfig"
++
++config S9_EXTPATCH_TEST
++	tristate "Antminer S9 build test: driver added by a patch"
++	help
++	  Test module for EXTRA_PATCH_DIRS in the Antminer S9 kernel build
++	  script. Not for real use.
++
+ endmenu
+diff --git a/drivers/misc/Makefile b/drivers/misc/Makefile
+index f2a4d1f..152a88d 100644
+--- a/drivers/misc/Makefile
++++ b/drivers/misc/Makefile
+@@ -67,3 +67,4 @@ obj-$(CONFIG_TMR_MANAGER)      += xilinx_tmr_manager.o
+ obj-$(CONFIG_TMR_INJECT)	+= xilinx_tmr_inject.o
+ obj-$(CONFIG_TPS6594_ESM)	+= tps6594-esm.o
+ obj-$(CONFIG_TPS6594_PFSM)	+= tps6594-pfsm.o
++obj-$(CONFIG_S9_EXTPATCH_TEST)	+= s9_extpatch_test.o
+diff --git a/drivers/misc/s9_extpatch_test.c b/drivers/misc/s9_extpatch_test.c
+new file mode 100644
+index 0000000..cac20df
+--- /dev/null
++++ b/drivers/misc/s9_extpatch_test.c
+@@ -0,0 +1,22 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Test module for EXTRA_PATCH_DIRS in scripts/build-kernel-antminer-s9.sh:
++ * the CI build applies the patch that adds this file and enables it with a
++ * config fragment, then checks that the module was built. Not for the board.
++ */
++#include <linux/module.h>
++
++static int __init s9_extpatch_test_init(void)
++{
++	pr_info("s9_extpatch_test: loaded\n");
++	return 0;
++}
++
++static void __exit s9_extpatch_test_exit(void)
++{
++}
++
++module_init(s9_extpatch_test_init);
++module_exit(s9_extpatch_test_exit);
++MODULE_DESCRIPTION("Antminer S9 build test: in-tree driver added by a patch");
++MODULE_LICENSE("GPL");
+-- 
+2.43.0
+

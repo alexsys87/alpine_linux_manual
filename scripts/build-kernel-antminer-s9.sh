@@ -6,7 +6,22 @@
 #   sudo apt-get install build-essential bc bison flex libssl-dev libelf-dev \
 #       libncurses-dev gcc-arm-linux-gnueabihf device-tree-compiler kmod \
 #       u-boot-tools
-# Options: KERNEL_TAG, KERNEL_URL, WORKDIR, OUT, EXTRA_MODULE_DIRS (below)
+# Options: KERNEL_TAG, KERNEL_URL, WORKDIR, OUT, EXTRA_PATCH_DIRS,
+# EXTRA_CONFIG, EXTRA_MODULE_DIRS (below)
+#
+# Patches: every *.patch in kernel/antminer-s9/patches is applied in name
+# order (board patches; a new one there is picked up automatically), then
+# the *.patch files of EXTRA_PATCH_DIRS: a space-separated list of
+# directories outside this repository (no spaces in the paths), in the given
+# order, the files of each in name order. Patches are git diff / git
+# format-patch output against the tree of KERNEL_TAG. Each run starts from
+# the clean tag (WORKDIR/linux is reset), so a removed or changed patch does
+# not stay in the tree; build outputs are kept.
+# EXTRA_CONFIG: space-separated config fragments ("CONFIG_FOO=y" lines)
+# merged after kernel/antminer-s9/antminer_s9.config, e.g. to enable a driver
+# a patch adds; the build fails if an option does not make it into .config.
+#   EXTRA_PATCH_DIRS="$HOME/s9-patches" EXTRA_CONFIG="$HOME/s9-patches/drivers.config" \
+#       sh scripts/build-kernel-antminer-s9.sh
 #
 # EXTRA_MODULE_DIRS: out-of-tree drivers kept outside this repository, a
 # space-separated list of directories (no spaces in the paths), each with a
@@ -25,12 +40,17 @@ BOARD_DIR=$(cd "$SCRIPT_DIR/../kernel/antminer-s9" && pwd -P)
 WORKDIR=${WORKDIR:-"$(pwd)/kernel-build"}
 OUT=${OUT:-"$WORKDIR/out"}
 EXTRA_MODULE_DIRS=${EXTRA_MODULE_DIRS:-}
+EXTRA_PATCH_DIRS=${EXTRA_PATCH_DIRS:-}
+EXTRA_CONFIG=${EXTRA_CONFIG:-}
+. "$SCRIPT_DIR/lib-patches.sh"
 
 for cmd in git make arm-linux-gnueabihf-gcc bc bison flex dtc depmod mkimage; do
     command -v "$cmd" >/dev/null || { echo "Missing: $cmd" >&2; exit 1; }
 done
 
 # Absolute paths (make M= needs them), resolved before the cd below.
+PATCH_DIRS=$(resolve_dirs EXTRA_PATCH_DIRS "$EXTRA_PATCH_DIRS")
+CONFIGS=$(resolve_files EXTRA_CONFIG "$EXTRA_CONFIG")
 EXTRA_DIRS=
 for dir in $EXTRA_MODULE_DIRS; do
     [ -d "$dir" ] || { echo "EXTRA_MODULE_DIRS: no directory $dir" >&2; exit 1; }
@@ -45,6 +65,7 @@ if [ ! -d "$WORKDIR/linux/.git" ]; then
     git clone --depth 1 --branch "$KERNEL_TAG" "$KERNEL_URL" "$WORKDIR/linux"
 fi
 cd "$WORKDIR/linux"
+reset_tree
 
 # DTS directory is arch/arm/boot/dts/xilinx on 6.5+ and arch/arm/boot/dts before.
 if [ -d arch/arm/boot/dts/xilinx ]; then DTS_DIR=arch/arm/boot/dts/xilinx; else DTS_DIR=arch/arm/boot/dts; fi
@@ -53,29 +74,20 @@ grep -q 'zynq-antminer-s9.dtb' "$DTS_DIR/Makefile" || \
     sed -i '0,/zynq-zc702.dtb/s//zynq-antminer-s9.dtb \\\n\tzynq-zc702.dtb/' "$DTS_DIR/Makefile"
 grep -q 'zynq-antminer-s9.dtb' "$DTS_DIR/Makefile" || { echo "Cannot register DTB in $DTS_DIR/Makefile" >&2; exit 1; }
 
-# Board patches (kernel/antminer-s9/patches/*.patch), applied once: a patch
-# that already reverse-applies is in the tree from an earlier run.
-for patch in "$BOARD_DIR"/patches/*.patch; do
-    [ -e "$patch" ] || continue
-    if git apply --reverse --check "$patch" 2>/dev/null; then
-        echo ">>> Already applied: $(basename "$patch")"
-    else
-        git apply "$patch"
-        echo ">>> Applied: $(basename "$patch")"
-    fi
-done
+# Board patches, then the external ones (EXTRA_PATCH_DIRS).
+# shellcheck disable=SC2086
+apply_patch_dirs "$BOARD_DIR/patches" $PATCH_DIRS
 
 export ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf-
 # Set but empty: with CONFIG_LOCALVERSION_AUTO off (antminer_s9.config) the
 # release then gets no "+"/"-dirty" suffix from the Makefile edited above.
 export LOCALVERSION=
 make multi_v7_defconfig
-scripts/kconfig/merge_config.sh -m .config "$BOARD_DIR/antminer_s9.config"
+# shellcheck disable=SC2086
+scripts/kconfig/merge_config.sh -m .config "$BOARD_DIR/antminer_s9.config" $CONFIGS
 make olddefconfig
-# merge_config.sh -m does not fail on options olddefconfig drops: check them.
-grep -v '^#' "$BOARD_DIR/antminer_s9.config" | grep '=' | while read -r opt; do
-    grep -qx "$opt" .config || { echo "Kernel option not applied: $opt" >&2; exit 1; }
-done
+# shellcheck disable=SC2086
+check_config_fragments "$BOARD_DIR/antminer_s9.config" $CONFIGS
 grep -qx '# CONFIG_LOCALVERSION_AUTO is not set' .config || \
     { echo "CONFIG_LOCALVERSION_AUTO is still on" >&2; exit 1; }
 make -j"$(nproc)" zImage modules dtbs
@@ -84,8 +96,9 @@ case "$RELEASE" in *dirty*|*+) echo "Unexpected kernel release: $RELEASE" >&2; e
 
 cp arch/arm/boot/zImage "$OUT/"
 cp "$DTS_DIR/zynq-antminer-s9.dtb" "$OUT/devicetree.dtb"
-# External modules of an earlier run must not stay behind in OUT.
-rm -rf "$OUT/modules/lib/modules/$RELEASE/extra"
+# Modules of an earlier run (a removed patch or external driver, another
+# kernel version) must not stay behind in OUT.
+rm -rf "$OUT/modules"
 make INSTALL_MOD_PATH="$OUT/modules" modules_install >/dev/null
 
 # Out-of-tree modules (EXTRA_MODULE_DIRS). modules_install runs depmod.
