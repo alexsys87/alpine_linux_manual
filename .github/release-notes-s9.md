@@ -40,7 +40,7 @@ gunzip -c alpine-zynq-s9.img.gz | sudo dd of=/dev/sdX bs=4M conv=fsync status=pr
 
 Положите `.bit` из Vivado на FAT-раздел карты под именем `system.bit`, и `boot.scr` загрузит его в PL до старта ядра. На плате можно так: `mount -o rw /boot && cp design.bit /boot/system.bit` (по умолчанию `/boot` не смонтирован). Если файла нет, PL остаётся ненастроенной.
 
-PL получает от PS такт FCLK0 = 100 МГц, как по умолчанию в Vivado (FCLK1 100, FCLK2 33,3, FCLK3 50 МГц). Частоты задаёт загрузчик (`BOOT.BIN`), а не bitstream; настройки тактов в блок-дизайне на них не влияют. Чтобы обновить загрузчик в NAND, достаточно `nand_install --no-rootfs`. Подробнее — `wiki/Antminer-S9-U-Boot.md`, раздел «Частоты FCLK для PL».
+PL получает от PS такт FCLK0 = 100 МГц, как по умолчанию в Vivado (FCLK1 100, FCLK2 33,3, FCLK3 50 МГц). Частоты задаёт загрузчик (`BOOT.BIN`), а не bitstream; настройки тактов в блок-дизайне на них не влияют. Чтобы обновить загрузчик в NAND, достаточно `nand_install --no-rootfs`. Порты S_AXI_HP0–HP3 остаются 64-битными, тоже как в Vivado. Подробнее — `wiki/Antminer-S9-U-Boot.md`, разделы «Частоты FCLK для PL» и «Ширина портов S_AXI_HP».
 
 ## Установка в NAND одной командой
 
