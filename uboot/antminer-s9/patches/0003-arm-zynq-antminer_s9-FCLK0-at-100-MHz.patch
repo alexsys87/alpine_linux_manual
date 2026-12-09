@@ -1,0 +1,35 @@
+From 4c05f16d4c29278409d8402fb4c6011f5f8d1385 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 20:55:01 +0300
+Subject: [PATCH 3/3] arm: zynq: antminer_s9: FCLK0 at 100 MHz
+
+The S9 ps7_init (Bitmain values) runs FCLK0 from the IO PLL (1000 MHz)
+divided by 20, i.e. 50 MHz. Vivado's default for FCLK_CLK0 is 100 MHz,
+and the PL designs for this board are made with that default: the clock
+frequency is part of the PS configuration (ps7_init), not of the
+bitstream, so with the Bitmain value a design built for 100 MHz runs at
+half speed and a clocking wizard expecting a 100 MHz input does not lock.
+
+Set DIVISOR0 to 10: FCLK0 = 1000 MHz / 10 / 1 = 100 MHz. FCLK1..3 keep
+the board values (100, 33.3 and 50 MHz).
+---
+ board/bitmain/antminer_s9/bitmain-antminer-s9/ps7_init_gpl.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/board/bitmain/antminer_s9/bitmain-antminer-s9/ps7_init_gpl.c b/board/bitmain/antminer_s9/bitmain-antminer-s9/ps7_init_gpl.c
+index aee2029..de0e37d 100644
+--- a/board/bitmain/antminer_s9/bitmain-antminer-s9/ps7_init_gpl.c
++++ b/board/bitmain/antminer_s9/bitmain-antminer-s9/ps7_init_gpl.c
+@@ -43,7 +43,8 @@ static unsigned long ps7_clock_init_data_3_0[] = {
+ 	EMIT_MASKWRITE(0xf8000150, 0x00003f33, 0x00002801),
+ 	EMIT_MASKWRITE(0xf8000154, 0x00003f33, 0x00001402),
+ 	EMIT_MASKWRITE(0xf8000168, 0x00003f31, 0x00000501),
+-	EMIT_MASKWRITE(0xf8000170, 0x03f03f30, 0x00101400),
++	/* FCLK0 (FPGA0_CLK_CTRL): IO PLL / 10 / 1 = 100 MHz, the Vivado default */
++	EMIT_MASKWRITE(0xf8000170, 0x03f03f30, 0x00100a00),
+ 	EMIT_MASKWRITE(0xf8000180, 0x03f03f30, 0x00100a00),
+ 	EMIT_MASKWRITE(0xf8000190, 0x03f03f30, 0x00101e00),
+ 	EMIT_MASKWRITE(0xf80001a0, 0x03f03f30, 0x00101400),
+-- 
+2.43.0
+
