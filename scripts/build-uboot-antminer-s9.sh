@@ -75,6 +75,10 @@ scripts/config --disable LOCALVERSION_AUTO
 # SD card, and without a bootable SD card sources the boot script in NAND
 # (bootcmd_nand at CONFIG_BOOT_SCRIPT_OFFSET; see wiki/NAND-Install.md).
 scripts/config --enable USE_BOOTCOMMAND --set-str BOOTCOMMAND "run distro_bootcmd"
+# unzip: boot.scr and boot-nand.scr load a gzip-compressed bitstream
+# (system.bit.gz, the Vivado .bit file packed with gzip). CONFIG_GZIP is
+# already on for gzip-compressed FIT/legacy images.
+scripts/config --enable CMD_UNZIP
 if [ -n "$CONFIGS" ]; then
     # shellcheck disable=SC2086
     scripts/kconfig/merge_config.sh -m .config $CONFIGS
@@ -83,7 +87,7 @@ make olddefconfig
 # shellcheck disable=SC2086
 [ -z "$CONFIGS" ] || check_config_fragments $CONFIGS
 # The options the patches add must survive olddefconfig.
-for opt in 'CONFIG_BOOTCOMMAND="run distro_bootcmd"' CONFIG_SPL_NAND_SUPPORT=y CONFIG_SPL_MTD=y CONFIG_SPL_OF_TRANSLATE=y \
+for opt in 'CONFIG_BOOTCOMMAND="run distro_bootcmd"' CONFIG_CMD_UNZIP=y CONFIG_SPL_NAND_SUPPORT=y CONFIG_SPL_MTD=y CONFIG_SPL_OF_TRANSLATE=y \
            CONFIG_SYS_NAND_U_BOOT_OFFS=0x100000 CONFIG_ENV_OFFSET=0x300000 \
            CONFIG_ENV_RANGE=0x80000 CONFIG_BOOT_SCRIPT_OFFSET=0x380000; do
     grep -qx "$opt" .config || { echo "Missing in .config: $opt" >&2; exit 1; }

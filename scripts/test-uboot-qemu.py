@@ -19,10 +19,13 @@ Scenarios:
   nand     the parts of the NAND boot that QEMU can run (it has no S9 NAND):
            the default environment has the NAND boot script location of the
            U-Boot patches (script_offset_f/script_size_f, used by bootcmd_nand)
-           and "fpga loadmk"; boot-nand.scr from the SD card is a valid script
-           image and runs to its end (both nboot calls fail without NAND, so
-           it must save the environment with the MAC address once, report no
-           bitstream and a failed kernel load); fit.itb is
+           and "fpga loadb", "fpga loadmk", "unzip"; boot-nand.scr from the
+           SD card is a valid script image and runs to its end (without NAND
+           reading the fpga partition and the FIT fails, so it must save the
+           environment with the MAC address once, report the failed reads);
+           its bitstream line, with "nand read" replaced by a load from the
+           card and "fpga loadb/loadmk" by echo, must tell a .bit, a gzip of
+           it, a legacy image and an erased partition apart; fit.itb is
            booted the way boot-nand.scr boots it ("bootm" of
            the FIT at 0x6000000: zImage + dtb), with uInitrd added so the SD
            image's root is found (boot.scr does the same from the SD card).
@@ -47,6 +50,8 @@ udhcpc.
            "Invalid device number 0"), so the load itself is not checked; on
            the board "boot.scr: system.bit loaded into the PL" says it worked.
            autoboot (no system.bit) checks that the branch is skipped
+  bitstream-gz  the same with only system.bit.gz (gzip of that file) on the
+           card: boot.scr must unpack it with unzip and run fpga loadb
   spl      the board's SPL from the QEMU test build (spl-qemu-test.bin, see
            build-uboot-antminer-s9.sh) instead of U-Boot proper: SPL must start
            (driver model with the NAND driver bound), load u-boot.img from the
@@ -58,6 +63,7 @@ Usage: test-uboot-qemu.py UBOOT_ELF IMAGE SCENARIO [ROOT_PASSWORD]
 Without ROOT_PASSWORD the image must allow a root login without a password.
 The console log is saved as IMAGE.uboot-<scenario>.log.
 """
+import gzip
 import os
 import re
 import subprocess
@@ -107,6 +113,67 @@ if scenario == "bitstream":
     # FAT partition at 4 MiB (build-image-antminer-s9.sh)
     subprocess.run(["mcopy", "-o", "-i", f"{card}@@4M", bit, "::system.bit"], check=True)
     os.unlink(bit)
+
+if scenario == "bitstream-gz":
+    gz = card + ".system.bit.gz"
+    with open(gz, "wb") as f:
+        f.write(gzip.compress(fake_bit()))
+    subprocess.run(["mcopy", "-o", "-i", f"{card}@@4M", gz, "::system.bit.gz"], check=True)
+    os.unlink(gz)
+
+
+def fat_put(name, data):
+    path = f"{card}.{name}"
+    with open(path, "wb") as f:
+        f.write(data)
+    subprocess.run(["mcopy", "-o", "-i", f"{card}@@4M", path, f"::{name}"], check=True)
+    os.unlink(path)
+
+
+BITDET_CASES = []
+if scenario == "nand":
+    # Format detection of boot-nand.scr: take its bitstream line, read the
+    # "partition" from a file on the card instead of NAND and echo the fpga
+    # command it would run (QEMU has no PL), for each kind of content.
+    scr = subprocess.run(["mtype", "-i", f"{card}@@4M", "::boot-nand.scr"],
+                         check=True, capture_output=True).stdout
+    line = next(l for l in scr.decode("latin-1").splitlines() if "itest.l" in l)
+    nread = "nand read 0x4000000 0x400000 0x280000"
+    if nread not in line:
+        print(f"FAIL U-Boot nand: boot-nand.scr bitstream line has no '{nread}'")
+        sys.exit(1)
+    line = line.replace(nread, "load mmc 0:1 0x4000000 ${f}")
+    line = re.sub(r"fpga (loadb|loadmk) 0 ", r"echo DET-\1 ", line)
+    bit = fake_bit()
+    legacy = card + ".bitdet.bin"
+    with open(legacy, "wb") as f:
+        f.write(bit[-300:])
+    subprocess.run(["mkimage", "-A", "arm", "-T", "firmware", "-C", "none", "-n", "bitstream",
+                    "-d", legacy, legacy + ".img"], check=True, capture_output=True)
+    with open(legacy + ".img", "rb") as f:
+        legacy_img = f.read()
+    os.unlink(legacy)
+    os.unlink(legacy + ".img")
+    BITDET_CASES = [
+        ("bitdet.bit", bit, "DET-loadb 0x4000000 0x280000"),
+        ("bitdet.gz", gzip.compress(bit), f"DET-loadb 0x2000000 {len(bit):x}"),
+        ("bitdet.img", legacy_img, "DET-loadmk 0x4000000"),
+        ("bitdet.ff", b"\xff" * 4096, "boot-nand.scr: no bitstream in fpga"),
+    ]
+    cmd = ["echo BITDET-START"]
+    for name, data, _ in BITDET_CASES:
+        fat_put(name, data)
+        cmd += [f"setenv f {name}", f"echo CASE {name}", line, f"echo END-CASE {name}"]
+    cmd.append("echo BITDET-DONE")
+    path = card + ".bitdet.cmd"
+    with open(path, "w") as f:
+        f.write("\n".join(cmd) + "\n")
+    subprocess.run(["mkimage", "-A", "arm", "-O", "linux", "-T", "script", "-C", "none",
+                    "-n", "bitdet", "-d", path, path + ".scr"], check=True, capture_output=True)
+    with open(path + ".scr", "rb") as f:
+        fat_put("bitdet.scr", f.read())
+    os.unlink(path)
+    os.unlink(path + ".scr")
 
 if scenario == "spl":
     # Raw SPL image with its DTB, at 0x0 (OCM) as the BootROM would put it.
@@ -242,6 +309,22 @@ if scenario == "bitstream":
     finish(res != "no result line",
            f"boot.scr found and read system.bit, fpga loadb ran ({res}), kernel started")
 
+if scenario == "bitstream-gz":
+    m = wait_for(r"(?m)^(Starting kernel|boot\.scr: loading or booting)", 180, m.end())
+    if not m or m.group(1) != "Starting kernel":
+        finish(False, "boot.scr did not start the kernel after the bitstream step")
+    t = text()
+    size = len(fake_bit())
+    for need in ("boot.scr: loading the bitstream system.bit.gz",
+                 f"Uncompressed size: {size} = 0x{size:X}"):
+        if need not in t:
+            finish(False, f"U-Boot output lacks: {need}")
+    res = ("loaded into the PL" if "system.bit.gz loaded into the PL" in t
+           else "load failed, as expected without a PL" if "loading system.bit.gz failed" in t
+           else "no result line")
+    finish(res != "no result line",
+           f"boot.scr found system.bit.gz, unzip and fpga loadb ran ({res}), kernel started")
+
 if scenario == "autoboot":
     m = wait_for(r"(?m)^(Starting kernel|boot\.scr: loading or booting)",
                  120, m.end())
@@ -276,15 +359,20 @@ if scenario == "nand":
     if not e:
         finish(False, "bootcmd_nand does not read the script at ${script_offset_f}")
     send("fpga\n")
-    e = wait_for(r"loadmk", 30, e.end())
+    e = wait_for(r"(?s)fpga loadb .*fpga loadmk", 30, e.end())
     if not e:
-        finish(False, "no 'fpga loadmk' (boot-nand.scr loads the bitstream with it)")
+        finish(False, "no 'fpga loadb'/'fpga loadmk' (boot-nand.scr loads the bitstream with them)")
+    send("help unzip\n")
+    e = wait_for(r"unzip - unzip a memory region", 30, e.end())
+    if not e:
+        finish(False, "no 'unzip' command (CONFIG_CMD_UNZIP, for system.bit.gz)")
     send("load mmc 0:1 ${scriptaddr} boot-nand.scr && imi ${scriptaddr} && echo SCRIPT_OK\n")
     e = wait_for(r"(?m)^SCRIPT_OK\r?$|Bad|Unknown|Failed|error", 30, e.end())
     if not e or not e.group(0).startswith("SCRIPT_OK"):
         finish(False, "boot-nand.scr is not a valid script image on the SD card")
-    # Run it: without NAND both nboot calls fail, so the script must take its
-    # "no bitstream" branch and end with its failure message (no syntax errors).
+    # Run it: without NAND reading the fpga partition and the FIT fails, so the
+    # script must report both and end with its failure message (no syntax
+    # errors).
     send("source ${scriptaddr}\n")
     e = wait_for(r"boot-nand\.scr: loading or booting the kernel failed", 60, e.end())
     if not e:
@@ -293,11 +381,22 @@ if scenario == "nand":
     # The default environment has no ethaddr_saved: the script saves the
     # environment once with the MAC address (here into uboot.env on the card).
     for need in ("Booting Alpine from NAND", "boot-nand.scr: MAC address saved",
-                 "boot-nand.scr: no bitstream in fpga"):
+                 "boot-nand.scr: reading the fpga partition failed"):
         if need not in t:
             finish(False, f"boot-nand.scr output lacks: {need}")
     if "Unknown command" in t or "syntax error" in t:
         finish(False, "boot-nand.scr: unknown command or syntax error")
+    send("load mmc 0:1 0x3100000 bitdet.scr && source 0x3100000\n")
+    e = wait_for(r"(?m)^BITDET-DONE\r?$", 60, e.end())
+    if not e:
+        finish(False, "the bitstream line of boot-nand.scr did not run to its end")
+    t = text()
+    for name, _, need in BITDET_CASES:
+        seg = re.search(rf"(?s)\nCASE {re.escape(name)}\r?\n(.*?)\nEND-CASE {re.escape(name)}", t)
+        if not seg or need.lower() not in seg.group(1).lower():
+            finish(False, f"boot-nand.scr bitstream detection, {name}: expected '{need}'")
+        if seg.group(1).count("DET-") + seg.group(1).count("no bitstream") != 1:
+            finish(False, f"boot-nand.scr bitstream detection, {name}: more than one branch ran")
     m = e
     send("setenv bootargs console=ttyPS0,115200 earlycon ${bootargs_extra}\n")
     send("load mmc 0:1 0x6000000 fit.itb && load mmc 0:1 0x5000000 uInitrd "

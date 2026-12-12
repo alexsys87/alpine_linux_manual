@@ -12,8 +12,9 @@ nand_install
 
 Он находит разделы NAND по именам из `/proc/mtd` и проверяет их размеры по раскладке ниже. Файлы для записи берёт с FAT-раздела карты (`/boot`). Затем показывает, что куда запишет, и ждёт `yes`. После подтверждения:
 1. Записывает `BOOT.BIN`, `u-boot.img`, `boot-nand.scr` и `fit.itb`, перечитывает каждый раздел и сравнивает с файлом.
-2. Стирает `env` и `fpga`. При первой загрузке из NAND `boot-nand.scr` сохранит в `env` окружение с новым MAC-адресом ([U-Boot для S9](Antminer-S9-U-Boot.md#mac-адрес)).
-3. Форматирует `rootfs` в UBI (`ubiformat` сохраняет счётчики стираний), создаёт том `rootfs` и копирует в UBIFS работающую систему с `fstab` для NAND.
+2. Записывает в `fpga` битстрим с карты как есть: `system.bit` (файл `.bit` из Vivado), а если его нет — `system.bit.gz`. Если битстрима на карте нет, `fpga` стирается.
+3. Стирает `env`. При первой загрузке из NAND `boot-nand.scr` сохранит в `env` окружение с новым MAC-адресом ([U-Boot для S9](Antminer-S9-U-Boot.md#mac-адрес)).
+4. Форматирует `rootfs` в UBI (`ubiformat` сохраняет счётчики стираний), создаёт том `rootfs` и копирует в UBIFS работающую систему с `fstab` для NAND.
 
 Потом поставьте перемычку на NAND и выньте карту. Если вставлена карта с образом, загрузка идёт с неё.
 
@@ -21,10 +22,11 @@ nand_install
 |---|---|
 | `-y` | не спрашивать подтверждение |
 | `--no-rootfs` | записать только загрузчик, скрипт загрузки и ядро, систему в NAND не трогать (обновление) |
-| `--bitstream FILE` | записать в `fpga` битстрим — legacy-образ U-Boot (шаг 5) |
+| `--bitstream FILE` | записать в `fpga` не битстрим с карты, а `FILE`: `.bit` из Vivado, его gzip (`.bit.gz`) или legacy-образ U-Boot (шаг 5) |
+| `--no-bitstream` | стереть `fpga`, даже если на карте есть битстрим |
 | `--boot-dir DIR` | брать файлы не из `/boot`, а из `DIR` |
 
-Из системы, загруженной из NAND, скрипт работать отказывается: раздел `rootfs` переформатируется. Резервную копию прежнего содержимого (шаг 2) он не делает. CI прогоняет `nand_install -y` в QEMU на симуляторе NAND (`nandsim` с ID этого чипа и разделами этой раскладки) и проверяет результат: том UBIFS монтируется, в нём система и `fstab` для NAND.
+Из системы, загруженной из NAND, скрипт работать отказывается: раздел `rootfs` переформатируется. Резервную копию прежнего содержимого (шаг 2) он не делает. CI прогоняет `nand_install -y` в QEMU на симуляторе NAND (`nandsim` с ID этого чипа и разделами этой раскладки) и проверяет результат: том UBIFS монтируется, в нём система и `fstab` для NAND, в `fpga` записан `system.bit.gz` из каталога загрузочных файлов.
 
 Схема обычная для NAND: загрузчики, окружение, скрипт загрузки и битстрим лежат в отдельных «сырых» разделах MTD, ядро — FIT-образом (ядро + DTB) в своём разделе, корневая ФС — UBIFS внутри UBI. Сырые разделы пишутся `nandwrite -p`, который сам обходит плохие блоки, UBI — командами `ubiformat`/`ubimkvol`. `dd` на NAND не используют.
 
@@ -38,7 +40,7 @@ nand_install
 | mtd1 | `u-boot` | `0x100000` | 2 МиБ | `u-boot.img` (~720 КиБ), его загружает SPL (`CONFIG_SYS_NAND_U_BOOT_OFFS`) |
 | mtd2 | `env` | `0x300000` | 512 КиБ | окружение U-Boot: одна копия 128 КиБ (`CONFIG_ENV_OFFSET`); 4 блока, чтобы был запас на плохие (`CONFIG_ENV_RANGE`) |
 | mtd3 | `script` | `0x380000` | 512 КиБ | `boot-nand.scr`; distro boot читает его отсюда (`script_offset_f`, из `CONFIG_BOOT_SCRIPT_OFFSET`) |
-| mtd4 | `fpga` | `0x400000` | 2,5 МиБ | битстрим, необязательно |
+| mtd4 | `fpga` | `0x400000` | 2,5 МиБ | битстрим, необязательно: `system.bit` или `system.bit.gz` с карты как есть (или legacy-образ) |
 | mtd5 | `kernel` | `0x680000` | 16 МиБ | `fit.itb` (~11 МиБ) |
 | mtd6 | `rootfs` | `0x1680000` | ~233,5 МиБ | UBI, том `rootfs` (UBIFS) |
 
@@ -56,7 +58,7 @@ nand_install
 4. `bootcmd_nand`: `nand read ${scriptaddr} 0x380000 0x40000`, затем `source` — выполняется `boot-nand.scr`:
    - останавливает watchdog U-Boot (`wdstop`); дальше его кормит служба `hw-watchdog` в Alpine;
    - при первой загрузке (нет переменной `ethaddr_saved`) сохраняет окружение в раздел `env` (`saveenv`), чтобы случайный MAC-адрес, выбранный U-Boot, остался прежним и в следующих загрузках ([U-Boot для S9](Antminer-S9-U-Boot.md#mac-адрес));
-   - `nboot 0x2000000 0 0x400000`: если в `fpga` есть образ битстрима, он загружается командой `fpga loadmk`; если раздел пуст, PL остаётся ненастроенным, и загрузка идёт дальше;
+   - `nand read 0x4000000 0x400000 0x280000` читает весь раздел `fpga`, а формат определяется по первым байтам (`itest`): `.bit` (`00 09 0f f0`) загружается командой `fpga loadb`, которая сама разбирает заголовок; gzip (`1f 8b`) распаковывается командой `unzip` в `0x2000000` и загружается так же; legacy-образ (`27 05 19 56`) — командой `fpga loadmk`. Если раздел стёрт, PL остаётся ненастроенным, и загрузка идёт дальше;
    - `nboot 0x6000000 0 0x680000`, затем `bootm 0x6000000` — загружает `fit.itb`. `nboot` читает ровно размер образа из его заголовка, обходя плохие блоки;
    - параметры ядра: `console=ttyPS0,115200 earlycon ubi.mtd=rootfs root=ubi0:rootfs rootfstype=ubifs rw rootwait ${bootargs_extra}`.
 
@@ -146,19 +148,13 @@ ubidetach -p /dev/mtd6
 
 ## Шаг 5. Битстрим (необязательно)
 
-Для консольной системы битстрим не нужен: в DTS пока нет узлов PL. Когда он понадобится, в `fpga` кладётся legacy-образ U-Boot с битстримом в формате `.bin` (`write_bitstream -bin_file` в Vivado). Порядок байтов U-Boot определяет сам. Образ собирается на компьютере (`mkimage` из пакета `u-boot-tools`):
+Для консольной системы битстрим не нужен: в DTS пока нет узлов PL. Когда он понадобится, в `fpga` кладётся файл `.bit` из Vivado без всякого преобразования или его gzip — те же файлы, что `boot.scr` загружает с SD-карты (`system.bit`, `system.bit.gz`, см. [SquashFS + OverlayFS](SquashFS-OverlayFS.md)). Проще всего положить файл на FAT-раздел карты и запустить `nand_install` (или `nand_install --no-rootfs`): он запишет его сам. Вручную на плате:
 
 ```sh
-mkimage -A arm -T firmware -C none -n bitstream -d design.bin fpga.img
+flash_erase /dev/mtd4 0 0 && nandwrite -p /dev/mtd4 /boot/system.bit
 ```
 
-Затем на плате:
-
-```sh
-flash_erase /dev/mtd4 0 0 && nandwrite -p /dev/mtd4 fpga.img
-```
-
-Без сжатия образ занимает ~2 МиБ. `boot-nand.scr` загружает его командой `fpga loadmk 0 0x2000000` перед ядром. При загрузке с SD-карты битстрим берётся из файла `system.bit` на FAT-разделе ([SquashFS + OverlayFS](SquashFS-OverlayFS.md)).
+Полный `.bit` для xc7z010 занимает ~2 МиБ, gzip — обычно в несколько раз меньше. `boot-nand.scr` определяет формат по первым байтам раздела (см. выше) и загружает битстрим перед ядром. Прежний формат — legacy-образ U-Boot с `.bin` (`mkimage -A arm -T firmware -C none -n bitstream -d design.bin fpga.img`) — тоже загружается (`fpga loadmk`).
 
 ## Шаг 6. Загрузка из NAND
 
@@ -193,7 +189,7 @@ VFS: Mounted root (ubifs filesystem) ...
 |---|---|
 | Сборка U-Boot v2026.10 с патчами (`scripts/build-uboot-antminer-s9.sh`) | SPL с драйвером NAND: `spl/boot.bin` 122 420 байт, меньше блока NAND (скрипт это проверяет). В DT SPL есть `memory-controller@e000e000` и `nand-controller@0,0`. В окружении по умолчанию: `script_offset_f=0x380000`, `script_size_f=0x40000` |
 | `scripts/test-uboot-qemu.py`, сценарий `spl` | SPL стартует, загружает `u-boot.img` с SD-карты и запускает его (первая версия патча, упавшая на плате с `### ERROR ### Please RESET the board ###`, на этом тесте падает так же) |
-| `scripts/test-uboot-qemu.py`, сценарий `nand` (QEMU без NAND) | окружение по умолчанию и `bootcmd_nand`, команда `fpga loadmk`, `boot-nand.scr` — корректный образ скрипта, выполняется до конца и при первой загрузке сохраняет окружение с MAC-адресом; `fit.itb` загружается через `bootm` с `0x6000000`, OpenRC стартует |
+| `scripts/test-uboot-qemu.py`, сценарий `nand` (QEMU без NAND) | окружение по умолчанию и `bootcmd_nand`, команды `fpga loadb`, `fpga loadmk` и `unzip`, `boot-nand.scr` — корректный образ скрипта, выполняется до конца и при первой загрузке сохраняет окружение с MAC-адресом; его строка битстрима (с чтением файла с карты вместо NAND) различает `.bit`, gzip, legacy-образ и стёртый раздел; `fit.itb` загружается через `bootm` с `0x6000000`, OpenRC стартует |
 | `scripts/test-image-qemu.py` | в DTB on-die ECC и разделы из таблицы выше |
 | Сборка `fit.itb` | ядро (gzip) + DTB, `kernel_noload`, размер проверяется при сборке |
 | NAND на плате (2026-12-06), прежнее содержимое | таблица плохих блоков найдена, чтение и `nanddump` без неисправленных ошибок ECC, UBI подключается с подстраницей 512 |
