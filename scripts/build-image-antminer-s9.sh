@@ -211,7 +211,8 @@ mkimage -A arm -O linux -T ramdisk -C gzip -d "$WORK/initramfs.cpio.gz" "$WORK/u
 echo ">>> 4/6 boot.scr, boot-nand.scr"
 # Map (the same as boot-nand.scr where it overlaps):
 #   0x2000000 system.bit (optional)      0x3000000 scriptaddr (this script)
-#   0x5000000 uInitrd                    0x6000000 fit.itb (up to 16 MiB)
+#   0x4000000 system.bit.gz / fpga part. 0x5000000 uInitrd
+#   0x6000000 fit.itb (up to 16 MiB)
 # 0x5000000 and up is free once U-Boot has relocated to the top of RAM.
 # bootm runs the zImage from the FIT in place ("kernel_noload") with the FIT's
 # DTB; fdt_high/initrd_high from the S9 environment move the DTB and initrd
@@ -231,14 +232,16 @@ echo ">>> 4/6 boot.scr, boot-nand.scr"
 # address. saveenv stores the whole environment: a newer U-Boot's default
 # environment only applies after "env default -a" (wiki/Antminer-S9-U-Boot.md).
 # Bitstream: if the FAT partition holds system.bit (a Vivado .bit file), it is
-# loaded into the PL with "fpga loadb" before the kernel. No system.bit: the PL
-# stays unconfigured; a failed load is reported and the boot goes on.
+# loaded into the PL with "fpga loadb" before the kernel; else system.bit.gz
+# (the same file packed with gzip) is unpacked with unzip and loaded the same
+# way. Neither: the PL stays unconfigured; a failed load is reported and the
+# boot goes on.
 cat > "$WORK/boot.cmd" <<CMD
 echo Booting Alpine (SquashFS + OverlayFS, $MODE)
 if test -z "\${devtype}"; then setenv devtype mmc; setenv devnum 0; setenv distro_bootpart 1; fi
 if env exists wdstop; then run wdstop; fi
 if test -n "\${ethaddr}" && test -z "\${ethaddr_saved}"; then setenv ethaddr_saved 1; echo boot.scr: first boot, saving MAC address \${ethaddr} in the environment; if saveenv; then echo boot.scr: MAC address saved; else setenv ethaddr_saved; echo boot.scr: saveenv failed, the MAC address changes at every boot; fi; fi
-if test -e \${devtype} \${devnum}:\${distro_bootpart} system.bit; then echo boot.scr: loading the bitstream system.bit; if load \${devtype} \${devnum}:\${distro_bootpart} 0x2000000 system.bit && fpga loadb 0 0x2000000 \${filesize}; then echo boot.scr: system.bit loaded into the PL; else echo boot.scr: loading system.bit failed, booting without it; fi; fi
+if test -e \${devtype} \${devnum}:\${distro_bootpart} system.bit; then echo boot.scr: loading the bitstream system.bit; if load \${devtype} \${devnum}:\${distro_bootpart} 0x2000000 system.bit && fpga loadb 0 0x2000000 \${filesize}; then echo boot.scr: system.bit loaded into the PL; else echo boot.scr: loading system.bit failed, booting without it; fi; elif test -e \${devtype} \${devnum}:\${distro_bootpart} system.bit.gz; then echo boot.scr: loading the bitstream system.bit.gz; if load \${devtype} \${devnum}:\${distro_bootpart} 0x4000000 system.bit.gz && unzip 0x4000000 0x2000000 && fpga loadb 0 0x2000000 \${filesize}; then echo boot.scr: system.bit.gz loaded into the PL; else echo boot.scr: loading system.bit.gz failed, booting without it; fi; fi
 setenv bootargs console=$CONSOLE earlycon \${bootargs_extra}
 if load \${devtype} \${devnum}:\${distro_bootpart} 0x6000000 fit.itb && load \${devtype} \${devnum}:\${distro_bootpart} 0x5000000 uInitrd; then bootm 0x6000000 0x5000000; fi
 echo boot.scr: loading or booting the kernel failed
@@ -247,18 +250,26 @@ mkimage -A arm -O linux -T script -C none -n "boot" -d "$WORK/boot.cmd" "$WORK/b
 # boot-nand.scr: the boot script for the NAND "script" partition, sourced by
 # distro boot (bootcmd_nand) when no SD card boots. Offsets are those of the
 # NAND layout (U-Boot patch 0002, the kernel DTS, wiki/NAND-Install.md):
-#   fpga   0x400000  optional bitstream, a legacy U-Boot image for
-#                    "fpga loadmk" (empty partition: the PL stays unconfigured)
+#   fpga   0x400000  optional bitstream as nand_install wrote it from the SD
+#                    card: system.bit, system.bit.gz, or a legacy U-Boot image
+#                    (erased partition: the PL stays unconfigured)
 #   kernel 0x680000  fit.itb (zImage + DTB), loaded to 0x6000000
 #   rootfs           UBI, volume "rootfs" (UBIFS) is the root filesystem
-# nboot reads only the image (its size from the image header) and skips bad
+# The whole fpga partition is read to 0x4000000 (nand read skips bad blocks)
+# and its first bytes tell the format; itest reads little-endian words:
+#   00 09 0f f0  .bit header   -> fpga loadb (it parses the header and takes
+#                                 the data length from it)
+#   1f 8b        gzip          -> unzip to 0x2000000, then fpga loadb
+#   27 05 19 56  legacy image  -> fpga loadmk
+#   anything else (ff ff ff ff when erased): no bitstream
+# nboot reads only the FIT (its size from the image header) and skips bad
 # blocks. 0x6000000 keeps a FIT of up to 16 MiB clear of this script at
-# scriptaddr (0x3000000); the bitstream goes to 0x2000000.
+# scriptaddr (0x3000000).
 cat > "$WORK/boot-nand.cmd" <<CMD
 echo Booting Alpine from NAND (UBIFS root)
 if env exists wdstop; then run wdstop; fi
 if test -n "\${ethaddr}" && test -z "\${ethaddr_saved}"; then setenv ethaddr_saved 1; echo boot-nand.scr: first boot, saving MAC address \${ethaddr} in the environment; if saveenv; then echo boot-nand.scr: MAC address saved; else setenv ethaddr_saved; echo boot-nand.scr: saveenv failed, the MAC address changes at every boot; fi; fi
-if nboot 0x2000000 0 0x400000; then fpga loadmk 0 0x2000000 || echo boot-nand.scr: loading the bitstream failed; else echo boot-nand.scr: no bitstream in fpga, the PL stays unconfigured; fi
+if nand read 0x4000000 0x400000 0x280000; then if itest.l *0x4000000 == 0xf00f0900; then fpga loadb 0 0x4000000 0x280000 || echo boot-nand.scr: loading the bitstream failed; elif itest.w *0x4000000 == 0x8b1f; then unzip 0x4000000 0x2000000 && fpga loadb 0 0x2000000 \${filesize} || echo boot-nand.scr: loading the bitstream failed; elif itest.l *0x4000000 == 0x56190527; then fpga loadmk 0 0x4000000 || echo boot-nand.scr: loading the bitstream failed; else echo boot-nand.scr: no bitstream in fpga, the PL stays unconfigured; fi; else echo boot-nand.scr: reading the fpga partition failed; fi
 setenv bootargs console=$CONSOLE earlycon ubi.mtd=rootfs root=ubi0:rootfs rootfstype=ubifs rw rootwait \${bootargs_extra}
 if nboot 0x6000000 0 0x680000; then bootm 0x6000000; fi
 echo boot-nand.scr: loading or booting the kernel failed

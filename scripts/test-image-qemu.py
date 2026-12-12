@@ -28,7 +28,9 @@ nand_install (MODE tmpfs, or NAND_INSTALL_TEST=1): QEMU has no S9 NAND, so the
 test loads nandsim with the board's chip ID (Micron 2c da, 256 MiB, 2 KiB pages)
 and the partition sizes of the NAND layout, runs nand_install -y on it and then
 checks the result itself: the UBIFS volume mounts and holds the system with the
-NAND fstab (the raw partitions are read back by nand_install).
+NAND fstab (the raw partitions are read back by nand_install). The boot files
+are a copy of /boot with a system.bit.gz added (--boot-dir), so the bitstream
+taken from the SD card's files is written into "fpga" too.
 
 Usage: test-image-qemu.py IMAGE KERNEL DTB INITRAMFS MODE [ROOT_PASSWORD]
 Without ROOT_PASSWORD the image must allow a root login without a password.
@@ -303,12 +305,19 @@ if mode == "tmpfs" or os.environ.get("NAND_INSTALL_TEST") == "1":
                 "&& cat /proc/mtd", timeout=120)
     check(f"nandsim: 7 partitions ({len(re.findall(r'^mtd[0-9]+:', mtd, re.M))})",
           len(re.findall(r"^mtd[0-9]+:", mtd, re.M)) == 7)
-    out = s.run("NAND_INSTALL_TEST_MTD='0 1 2 3 4 5 6' nand_install -y > /tmp/ni.log 2>&1; "
-                "echo RC=$?; tail -n 40 /tmp/ni.log", timeout=3000)
+    # Boot files: a copy of /boot (mounted for the copy if it is not) plus a
+    # gzip file as system.bit.gz (nand_install checks only its first bytes).
+    s.run("m=0; grep -q ' /boot ' /proc/mounts || { mount /boot && m=1; }; mkdir -p /tmp/bd && "
+          "cp /boot/BOOT.BIN /boot/u-boot.img /boot/boot-nand.scr /boot/fit.itb /tmp/bd/; "
+          "[ $m = 0 ] || umount /boot; echo bitstream | gzip > /tmp/bd/system.bit.gz", timeout=120)
+    out = s.run("NAND_INSTALL_TEST_MTD='0 1 2 3 4 5 6' nand_install -y --boot-dir /tmp/bd "
+                "> /tmp/ni.log 2>&1; echo RC=$?; tail -n 40 /tmp/ni.log; rm -rf /tmp/bd", timeout=3000)
     print("--- nand_install ---\n" + out)
     check("nand_install -y finished (RC=0)", "RC=0" in out)
     check("nand_install verified boot, u-boot, script and kernel",
           all(f"{p}: verified" in out for p in ("boot", "u-boot", "script", "kernel")))
+    check("nand_install wrote system.bit.gz from the boot files into fpga",
+          "fpga: writing system.bit.gz" in out and "fpga: verified" in out)
     res = s.run("mkdir -p /tmp/chk && ubiattach -p /dev/mtd6 >/dev/null && "
                 "mount -t ubifs -o ro ubi0:rootfs /tmp/chk && "
                 "test -e /tmp/chk/sbin/init && test -x /tmp/chk/usr/sbin/nand_install && "
